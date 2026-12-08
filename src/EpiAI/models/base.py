@@ -1,11 +1,12 @@
 """
 Base classes for all EpiAI forecasters.
 
-Defines three model families via mixins:
+Defines four model families via mixins:
 
 * ``TorchMixin``   — PyTorch ``nn.Module``, gradient descent training
 * ``SklearnMixin`` — sklearn-compatible, ``.fit(x, y)`` / ``.predict(x)``
 * ``TSMixin``      — Time-series statistical models (ARIMA, ETS, …)
+* ``TSFMMixin``    — Pretrained foundation models, inference only
 
 Usage::
 
@@ -43,7 +44,7 @@ class BaseForecaster(ABC):
 
     @classmethod
     @abstractmethod
-    def paradigm(cls) -> Literal["torch", "sklearn", "ts"]:
+    def paradigm(cls) -> Literal["torch", "sklearn", "ts", "tsfm"]:
         ...
 
     # ── Shared: Torch & Sklearn (windowed data) ──────────────
@@ -167,9 +168,24 @@ class TSMixin(BaseForecaster):
         return "ts"
 
 
+class TSFMMixin(BaseForecaster):
+    """Inference-only contract; no fitting or fine-tuning entry points."""
+
+    @classmethod
+    def paradigm(cls) -> Literal["tsfm"]:
+        return "tsfm"
+
+    def fit(self, *args, **kwargs):
+        raise NotImplementedError("TSFM is inference-only; use predict(context, horizon)")
+
+    def fit_sequence(self, *args, **kwargs):
+        raise NotImplementedError("TSFM is inference-only; use predict(context, horizon)")
+
+
 __all__ = [
     "BaseForecaster",
     "TorchMixin",
     "SklearnMixin",
     "TSMixin",
+    "TSFMMixin",
 ]

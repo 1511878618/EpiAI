@@ -65,10 +65,10 @@ def list_models(
     Parameters
     ----------
     paradigm : str or None
-        One of ``"torch"``, ``"sklearn"``, ``"ts"``, or ``None`` (all).
+        One of ``"torch"``, ``"sklearn"``, ``"ts"``, ``"tsfm"``, or ``None`` (all).
     target_dim : int, ``"n"``, or None
         If set, only models whose ``target_dim_supported`` matches.
-        ``"n"`` matches any multi-variable model.  Non-TS paradigms
+        ``"n"`` matches any multi-variable model.  Non-sequence paradigms
         are always excluded from this filter (they handle multi-target
         via their window mechanism).
     exogenous : bool or None
@@ -81,9 +81,9 @@ def list_models(
         if paradigm is not None and v.paradigm() != paradigm:
             continue
 
-        # ── Capability filters (TS-only; other paradigms pass) ──
+        # Capability filters apply to both sequence paradigms.
         if target_dim is not None:
-            if v.paradigm() != "ts":
+            if v.paradigm() not in ("ts", "tsfm"):
                 continue  # non-TS models handle multi-target natively
             sup = getattr(v, "target_dim_supported", 1)
             if target_dim == "n":
@@ -94,7 +94,7 @@ def list_models(
                     continue
 
         if exogenous is not None:
-            if v.paradigm() != "ts":
+            if v.paradigm() not in ("ts", "tsfm"):
                 continue
             if getattr(v, "exogenous_supported", False) != exogenous:
                 continue

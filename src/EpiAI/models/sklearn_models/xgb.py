@@ -68,6 +68,7 @@ class XGBSingleForecaster(SklearnMixin):
                 reg_lambda=1.0,
                 reg_alpha=0.1,
                 random_state=42,
+                n_jobs=1,  # Avoid excessive OpenMP overhead on small window datasets.
             )
 
         self.model = XGBRegressor(**xgb_params)

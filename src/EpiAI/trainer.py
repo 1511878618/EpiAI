@@ -113,6 +113,8 @@ class EpiAITrainer:
         """
         paradigm = self.model.paradigm()
 
+        if paradigm == "tsfm":
+            raise ValueError("TSFM is inference-only; call model.predict(context, horizon)")
         if paradigm == "torch":
             return self._fit_torch(bundle)
         elif paradigm == "sklearn":
@@ -145,6 +147,8 @@ class EpiAITrainer:
         paradigm = self.model.paradigm()
         if paradigm == "torch":
             return self._fit_torch_full(bundle)
+        elif paradigm == "tsfm":
+            raise ValueError("TSFM is inference-only; call model.predict(context, horizon)")
         elif paradigm == "sklearn":
             return self._fit_sklearn_full(bundle)
         elif paradigm == "ts":

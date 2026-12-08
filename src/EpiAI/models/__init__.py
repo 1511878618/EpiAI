@@ -12,6 +12,7 @@ full registry without additional imports::
 from __future__ import annotations
 
 from .registry import get, list_models, register
+from . import tsfm  # noqa: F401 — lazy, inference-only pretrained models
 
 # Auto-import all model families to populate the registry
 from . import ts_models       # noqa: F401 — built-in TS + 33 statsforecast
