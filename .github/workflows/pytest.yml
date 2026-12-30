@@ -79,8 +79,32 @@ jobs:
       - name: Test with pytest
         run: python -m pytest --cov=src --cov-report=term-missing --cov-report=xml
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@v5
-        if: github.ref == 'refs/heads/main'
+      - name: Save the coverage report in GitHub Actions
+        uses: actions/upload-artifact@v4
         with:
-          files: coverage.xml
+          name: coverage-${{ matrix.python-version }}
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  coverage:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: coverage-*
+          path: reports
+      - name: Publish coverage to Codecov
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac  # v5
+        with:
+          use_oidc: true
+          disable_search: true
+          files: reports/coverage-3.10/coverage.xml,reports/coverage-3.11/coverage.xml,reports/coverage-3.12/coverage.xml

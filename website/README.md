@@ -10,6 +10,12 @@
 
 向 `main` 推送课程目录、网站源码或发布工作流的改动后，GitHub Actions 自动检查并部署网站。构建失败时不会替换上次成功的页面。可以在 [发布记录](https://github.com/1511878618/EpiAI/actions/workflows/tutorial-pages.yml) 核对状态。[version.json](https://1511878618.github.io/EpiAI/version.json) 和首页底部显示最近一次成功发布所用的提交。单独改动软件包源码不会更换教程依赖。
 
+## 发布后核对
+
+在 [GitHub Actions](https://github.com/1511878618/EpiAI/actions) 中打开对应提交。`CI` 检查全仓库的 Ruff 规则、源码和测试的 Black 格式、教程构建及三个 Python 版本的单元测试。覆盖率报告保存在该次运行的 Artifacts 区域，可在 14 天内下载各版本的覆盖率文件。`EpiAI tutorial site` 负责构建和发布网站。
+
+发布后核对首页底部的提交号，并用 `downloads/SHA256SUMS.txt` 校验下载包。若仅修改了教程文字，仍需确认单课下载和离线版显示的是同一份内容。
+
 ## 本地预览
 
 在仓库根目录使用 Python 3.12。输出路径须尚未创建，再次构建时可换一个目录名。
