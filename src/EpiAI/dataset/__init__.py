@@ -28,10 +28,17 @@ from __future__ import annotations
 # ============================================================================
 # New pipeline — zero heavy dependencies
 # ============================================================================
-
 from .base import Compose, DataLoader, SplitStrategy, Transform
 from .container import SplitResult, TimeSeriesData, WindowBundle, validate_panel
-from .loaders import CsvLoader, DataFrameLoader, FeatherLoader, ParquetLoader, TensorLoader, load_data
+from .loaders import (
+    CsvLoader,
+    DataFrameLoader,
+    FeatherLoader,
+    ParquetLoader,
+    TensorLoader,
+    load_data,
+)
+from .pipeline import ForecastPipeline, PipelineBundle
 from .splits import (
     CrossValidationSplit,
     CustomIndexSplit,
@@ -52,7 +59,6 @@ from .transforms import (
     StandardScaler,
     WindowArrays,
 )
-from .pipeline import ForecastPipeline, PipelineBundle
 
 # ============================================================================
 # Legacy pipeline — requires torch
@@ -67,6 +73,9 @@ def _load_legacy():
     global _LEGACY_LOADED
     if _LEGACY_LOADED:
         return
+    # Inject into module namespace
+    import sys
+
     from .builder import MultiTargetCityDatasetBuilder
     from .config import DatasetConfig
     from .containers import (
@@ -75,6 +84,7 @@ def _load_legacy():
         DiseaseTensorData,
         WindowedData,
     )
+    from .datamodule import ForecastDataModule
     from .inspector import DatasetInspector
     from .io import load_disease_tensor
     from .normalizer import TensorStandardScaler, normalize_split_data
@@ -83,10 +93,7 @@ def _load_legacy():
     from .type_defs import DimType, InputFeatureMode, SplitMode
     from .utils import shuffle_training_data
     from .windowing import flatten_city_windows_for_training, make_sliding_windows
-    from .datamodule import ForecastDataModule
 
-    # Inject into module namespace
-    import sys
     mod = sys.modules[__name__]
     for _name, _val in [
         ("MultiTargetCityDatasetBuilder", MultiTargetCityDatasetBuilder),
@@ -161,17 +168,29 @@ def __getattr__(name):
     """Lazy-load legacy names for backward compatibility."""
     _legacy = {
         "MultiTargetCityDatasetBuilder",
-        "DatasetConfig", "DiseaseTensorData", "CitySplitData",
-        "WindowedData", "DatasetBundle", "DatasetInspector",
-        "load_disease_tensor", "TensorStandardScaler",
-        "normalize_split_data", "CitySplitter", "FeatureTaskBuilder",
-        "DimType", "InputFeatureMode", "SplitMode",
-        "shuffle_training_data", "make_sliding_windows",
-        "flatten_city_windows_for_training", "ForecastDataModule",
+        "DatasetConfig",
+        "DiseaseTensorData",
+        "CitySplitData",
+        "WindowedData",
+        "DatasetBundle",
+        "DatasetInspector",
+        "load_disease_tensor",
+        "TensorStandardScaler",
+        "normalize_split_data",
+        "CitySplitter",
+        "FeatureTaskBuilder",
+        "DimType",
+        "InputFeatureMode",
+        "SplitMode",
+        "shuffle_training_data",
+        "make_sliding_windows",
+        "flatten_city_windows_for_training",
+        "ForecastDataModule",
     }
     if name in _legacy:
         _load_legacy()
         import sys
+
         mod = sys.modules[__name__]
         if hasattr(mod, name):
             return getattr(mod, name)

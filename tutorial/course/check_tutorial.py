@@ -5,6 +5,7 @@ import json
 import runpy
 import sys
 from copy import deepcopy
+from importlib import import_module
 from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path
@@ -14,17 +15,18 @@ print("Python", sys.version.split()[0], sys.executable)
 try:
     import numpy as np
     import pandas as pd
-    import pyarrow
-    import matplotlib
     import xgboost
-    import ipykernel
-    import jupyterlab
-    import uvicorn
     from fastapi.testclient import TestClient
 
     import EpiAI
     from EpiAI import ForecastTask, InferencePipeline, ModelVault, get
     from EpiAI.risk import RiskScorer
+
+    # 实际导入依赖，以便发现缺失的动态链接库或不兼容的版本。
+    for dependency in ("pyarrow", "matplotlib", "ipykernel", "jupyterlab", "uvicorn"):
+        import_module(dependency)
+    if not all(callable(api) for api in (ModelVault, RiskScorer)):
+        raise ImportError("ModelVault 或 RiskScorer 不可用")
 except (ImportError, OSError) as exc:
     raise SystemExit(f"依赖加载失败，{exc}。请激活 epiai-tutorial，在教程目录执行 "
                      "python -m pip install -r requirements.txt") from exc
@@ -111,8 +113,8 @@ def check_models():
 
 def check_data():
     """在内存中核对合成样例，不覆盖学习者的输出文件。"""
-    from templates.prepare import prepare
     from scipy.io import netcdf_file
+    from templates.prepare import prepare
     raw = ROOT / "data/raw"
     for name in ("region_mapping.csv", "cases.csv", "stations.csv", "weather.csv", "grid_weights.csv",
                  "population.csv", "economy.csv", "economy.xlsx", "migration.csv", "geography.csv", "air.nc"):
@@ -146,8 +148,12 @@ if __name__ == "__main__":
         if version("EpiAI") != "0.9.0":
             raise SystemExit("请先执行 python -m pip install -r requirements-advanced.txt")
         try:
-            import pmdarima, statsmodels, statsforecast, lightgbm, torch
+            import torch
+
             from EpiAI.models import list_models
+
+            for dependency in ("pmdarima", "statsmodels", "statsforecast", "lightgbm"):
+                import_module(dependency)
             index = pd.read_csv(ROOT / "examples/model_catalog.csv")
             missing = set(index.model) - set(list_models())
             if missing:

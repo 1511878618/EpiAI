@@ -3,6 +3,7 @@
 Backend predict methods consume (B,T,D) and return (B,H,D).
 No optimizers, fitting, external scalers, or learned covariate adapters.
 """
+
 import importlib
 from importlib.metadata import version
 from pathlib import Path
@@ -31,20 +32,29 @@ class ChronosBackend:
     def __init__(self, options, path):
         import torch
         from chronos import ChronosPipeline
+
         self.options = options
         self.model = ChronosPipeline.from_pretrained(
-            str(path), device_map=options.device, torch_dtype=torch.float32,
+            str(path),
+            device_map=options.device,
+            torch_dtype=torch.float32,
             local_files_only=True,
         )
         _freeze(self.model.model.model)
 
     def predict(self, y, horizon, past, future):
         import torch
+
         with torch.inference_mode():
-            samples = self.model.predict(
-                torch.as_tensor(y[..., 0]), prediction_length=horizon,
-                num_samples=self.options.num_samples,
-            ).cpu().numpy()
+            samples = (
+                self.model.predict(
+                    torch.as_tensor(y[..., 0]),
+                    prediction_length=horizon,
+                    num_samples=self.options.num_samples,
+                )
+                .cpu()
+                .numpy()
+            )
         return np.median(samples, axis=1)[..., None]
 
 
@@ -55,6 +65,7 @@ class MoiraiBackend:
 
     def __init__(self, options, path):
         from uni2ts.model.moirai import MoiraiModule
+
         self.options = options
         self.module = _freeze(MoiraiModule.from_pretrained(str(path)).to(options.device))
         if options.patch_size not in self.module.patch_sizes:
@@ -63,11 +74,16 @@ class MoiraiBackend:
     def predict(self, y, horizon, past, future):
         import torch
         from uni2ts.model.moirai import MoiraiForecast
+
         o = self.options
         b, t, d = y.shape
         model = MoiraiForecast(
-            module=self.module, prediction_length=horizon, context_length=t,
-            patch_size=o.patch_size, num_samples=o.num_samples, target_dim=d,
+            module=self.module,
+            prediction_length=horizon,
+            context_length=t,
+            patch_size=o.patch_size,
+            num_samples=o.num_samples,
+            target_dim=d,
             feat_dynamic_real_dim=0 if future is None else future.shape[-1],
             past_feat_dynamic_real_dim=0 if past is None else past.shape[-1],
         ).to(o.device)
@@ -82,10 +98,16 @@ class MoiraiBackend:
                 cov[key] = torch.as_tensor(a, device=o.device)
                 cov[mask] = torch.ones_like(cov[key], dtype=torch.bool)
         with torch.inference_mode():
-            samples = model(
-                past_target=x, past_observed_target=torch.ones_like(x, dtype=torch.bool),
-                past_is_pad=torch.zeros((b, t), dtype=torch.bool, device=o.device), **cov,
-            ).cpu().numpy()
+            samples = (
+                model(
+                    past_target=x,
+                    past_observed_target=torch.ones_like(x, dtype=torch.bool),
+                    past_is_pad=torch.zeros((b, t), dtype=torch.bool, device=o.device),
+                    **cov,
+                )
+                .cpu()
+                .numpy()
+            )
         if d == 1:
             samples = samples[..., None]
         return np.median(samples, axis=1)
@@ -107,8 +129,9 @@ class TimesFMBackend:
         self.signature = None
 
     def predict(self, y, horizon, past, future):
-        import torch
         import timesfm
+        import torch
+
         o = self.options
         # TimesFM v1 requires patch-aligned context; checkpoint architecture is fixed.
         context_len = ((y.shape[1] + 31) // 32) * 32
@@ -118,13 +141,18 @@ class TimesFMBackend:
             self.model = timesfm.TimesFm(
                 hparams=timesfm.TimesFmHparams(
                     backend="cpu" if o.device == "cpu" else "gpu",
-                    context_len=context_len, horizon_len=horizon_len,
-                    input_patch_len=32, output_patch_len=128,
-                    num_layers=20, model_dims=1280, use_positional_embedding=True,
+                    context_len=context_len,
+                    horizon_len=horizon_len,
+                    input_patch_len=32,
+                    output_patch_len=128,
+                    num_layers=20,
+                    model_dims=1280,
+                    use_positional_embedding=True,
                     per_core_batch_size=o.batch_size,
                 ),
                 checkpoint=timesfm.TimesFmCheckpoint(
-                    version="torch", path=str(self.path),
+                    version="torch",
+                    path=str(self.path),
                 ),
             )
             self.signature = signature
@@ -139,19 +167,28 @@ class TimeMoEBackend:
         _require("transformers", "tsfm-timemoe")
         _require("accelerate", "tsfm-timemoe")
         if version("transformers") != "4.40.1":
-            raise ImportError("TimeMoE official generation API requires transformers==4.40.1; use a separate environment")
+            raise ImportError(
+                "TimeMoE official generation API requires transformers==4.40.1; use a separate environment"
+            )
 
     def __init__(self, options, path):
         import torch
         from transformers import AutoModelForCausalLM
+
         self.options = options
-        self.model = _freeze(AutoModelForCausalLM.from_pretrained(
-            str(path), device_map=options.device, torch_dtype=torch.float32,
-            trust_remote_code=options.trust_remote_code, local_files_only=True,
-        ))
+        self.model = _freeze(
+            AutoModelForCausalLM.from_pretrained(
+                str(path),
+                device_map=options.device,
+                torch_dtype=torch.float32,
+                trust_remote_code=options.trust_remote_code,
+                local_files_only=True,
+            )
+        )
 
     def predict(self, y, horizon, past, future):
         import torch
+
         x = torch.as_tensor(y[..., 0], device=self.model.device)
         mean = x.mean(dim=-1, keepdim=True)
         # Match official sample std for T>1, handle constant/one-point contexts.
@@ -164,6 +201,8 @@ class TimeMoEBackend:
 
 
 BACKENDS = {
-    "chronos": ChronosBackend, "moirai": MoiraiBackend,
-    "timesfm": TimesFMBackend, "timemoe": TimeMoEBackend,
+    "chronos": ChronosBackend,
+    "moirai": MoiraiBackend,
+    "timesfm": TimesFMBackend,
+    "timemoe": TimeMoEBackend,
 }

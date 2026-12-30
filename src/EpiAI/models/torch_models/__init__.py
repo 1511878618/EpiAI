@@ -3,9 +3,13 @@
 Each model is imported lazily — if dependencies are missing, the
 model is skipped so the rest of the module can still load.
 """
+
 from __future__ import annotations
 
+import importlib as _importlib
 import logging as _logging
+
+from EpiAI._compat import legacy_modules
 
 _logger = _logging.getLogger(__name__)
 
@@ -18,11 +22,10 @@ _names = [
     ("resnet", "ResNetForecaster"),
     ("tcn", "TCNForecaster"),
     ("transformer", "TransformerForecaster"),
-    ("Autoformer", "AutoformerForecaster"),
-    ("TimesNet", "TimesNetForecaster"),
+    ("autoformer_model", "AutoformerForecaster"),
+    ("times_net", "TimesNetForecaster"),
 ]
 
-import importlib as _importlib
 
 _loaded = {}
 for _mod, _cls in _names:
@@ -37,3 +40,5 @@ for _k, _v in _loaded.items():
     globals()[_k] = _v
 
 __all__ = list(_loaded.keys())
+
+legacy_modules(__name__, {"Autoformer": "autoformer_model", "TimesNet": "times_net"})

@@ -4,44 +4,11 @@ CNN + LSTM hybrid time series forecasting model.
 
 from __future__ import annotations
 
-
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:
-    torch = None
-    class _MockModule:
-        class Module:
-            pass
-        class Linear:
-            pass
-        class Dropout:
-            pass
-        class ModuleList:
-            pass
-        class Identity:
-            pass
-        ReLU = Gelu = Sigmoid = Softplus = Tanh = Identity
-        BatchNorm1d = LayerNorm = Identity
-        Sequential = Identity
-        class Parameter:
-            pass
-        class init:
-            @staticmethod
-            def xavier_uniform_(x): return x
-            kaiming_uniform_ = zeros_ = ones_ = normal_ = xavier_uniform_
-        class functional:
-            @staticmethod
-            def relu(x): return x
-        functional.relu = staticmethod(lambda x: x)
-    nn = _MockModule
-    class _MockF:
-        @staticmethod
-        def relu(x): return x
-    F = _MockF
 from EpiAI.models.base import TorchMixin
 from EpiAI.models.registry import register
+
+from ._optional import functional, nn, torch
+
 
 @register("CNN-LSTM")
 class CNNLSTMForecaster(nn.Module, TorchMixin):
@@ -117,28 +84,28 @@ class CNNLSTMForecaster(nn.Module, TorchMixin):
         # (B, T, C) -> (B, C, T)
         x = x.permute(0, 2, 1)
 
-        x = F.relu(self.bn(self.conv(x)))   # (B, cnn_channels, T)
+        x = functional.relu(self.bn(self.conv(x)))  # (B, cnn_channels, T)
 
         # (B, C, T) -> (B, T, C)
         x = x.permute(0, 2, 1)
 
         # ===== LSTM 建模时序 =====
-        out, _ = self.lstm(x)              # (B, T, lstm_hidden)
+        out, _ = self.lstm(x)  # (B, T, lstm_hidden)
 
         # 取最后时间步
-        out = out[:, -1, :]                # (B, lstm_hidden)
+        out = out[:, -1, :]  # (B, lstm_hidden)
 
         out = self.dropout(out)
 
         # ===== 预测未来 =====
-        y = self.fc(out)                  # (B, horizon * target_dim)
+        y = self.fc(out)  # (B, horizon * target_dim)
         y = y.reshape(bsz, self.horizon, self.target_dim)
 
         return y
 
     def reset_parameters(self):
         for m in self.modules():
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Linear):
+            if isinstance(m, (nn.Conv1d, nn.Linear)):
                 nn.init.kaiming_normal_(m.weight)
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)

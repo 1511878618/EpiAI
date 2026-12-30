@@ -13,6 +13,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from EpiAI._compat import legacy_keywords
 from EpiAI.models.base import TSMixin
 from EpiAI.models.registry import register
 
@@ -57,9 +58,7 @@ class StatsAutoARIMA(TSMixin):
         **kwargs,
     ) -> None:
         if _SF_AutoARIMA is None:
-            raise ImportError(
-                "StatsForecast is required. Install with: pip install statsforecast"
-            )
+            raise ImportError("StatsForecast is required. Install with: pip install statsforecast")
 
         self.season_length = season_length
         self.clip_negative = clip_negative
@@ -86,18 +85,19 @@ class StatsAutoARIMA(TSMixin):
         return y
 
     @staticmethod
-    def _to_2d(arr, T: int) -> np.ndarray | None:
+    @legacy_keywords(T="steps")
+    def _to_2d(arr, steps: int) -> np.ndarray | None:
         """Validate and return 2-D X, or None."""
         if arr is None:
             return None
-        X = np.asarray(arr, dtype=float)
-        if X.ndim != 2:
-            raise ValueError(f"Expected 2-D X, got shape {X.shape}")
-        if X.shape[0] != T:
-            raise ValueError(f"X rows ({X.shape[0]}) != y length ({T})")
-        if np.isnan(X).any():
+        features = np.asarray(arr, dtype=float)
+        if features.ndim != 2:
+            raise ValueError(f"Expected 2-D X, got shape {features.shape}")
+        if features.shape[0] != steps:
+            raise ValueError(f"X rows ({features.shape[0]}) != y length ({steps})")
+        if np.isnan(features).any():
             raise ValueError("X contains NaN. Please impute or remove missing values.")
-        return X
+        return features
 
     def _clip(self, pred: np.ndarray) -> np.ndarray:
         """Clip negative values if configured."""
@@ -107,7 +107,8 @@ class StatsAutoARIMA(TSMixin):
 
     # ── TSMixin interface ────────────────────────────────────────
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """Fit AutoARIMA on the full training sequence.
 
         Parameters
@@ -118,7 +119,7 @@ class StatsAutoARIMA(TSMixin):
             Exogenous regressors.
         """
         y = self._to_1d(y_train)
-        X = self._to_2d(X_train, len(y))
+        features = self._to_2d(x_train, len(y))
 
         self._y_train = y.copy()
 
@@ -127,11 +128,12 @@ class StatsAutoARIMA(TSMixin):
             prediction_intervals=self.prediction_intervals,
             **self._model_kwargs,
         )
-        model.fit(y, X=X)
+        model.fit(y, X=features)
         self._fitted = model
         return self
 
-    def predict_sequence(self, y_test, X_test=None, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, **kwargs):
         """Forecast the entire test period in one shot.
 
         Unlike the rolling-origin ``ARIMA`` forecaster, this performs a
@@ -155,11 +157,12 @@ class StatsAutoARIMA(TSMixin):
             raise RuntimeError("Model not fitted. Call fit_sequence() first.")
 
         n_test = len(self._to_1d(y_test))
-        X = self._to_2d(X_test, n_test)
-        raw = self._fitted.predict(h=n_test, X=X)
+        features = self._to_2d(x_test, n_test)
+        raw = self._fitted.predict(h=n_test, X=features)
         return self._clip(np.asarray(raw["mean"], dtype=float))
 
-    def forecast(self, n_periods: int, X_future=None):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None):
         """Forecast truly unknown future values.
 
         Parameters
@@ -177,13 +180,10 @@ class StatsAutoARIMA(TSMixin):
         if self._fitted is None:
             raise RuntimeError("Model not fitted. Call fit_sequence() first.")
 
-        X = self._to_2d(X_future, n_periods)
-        raw = self._fitted.predict(h=n_periods, X=X)
+        features = self._to_2d(x_future, n_periods)
+        raw = self._fitted.predict(h=n_periods, X=features)
         pred = self._clip(np.asarray(raw["mean"], dtype=float))
         return pred.reshape(-1, 1, 1)
 
     def __repr__(self) -> str:
-        return (
-            f"StatsAutoARIMA(season_length={self.season_length}, "
-            f"clip={self.clip_negative})"
-        )
+        return f"StatsAutoARIMA(season_length={self.season_length}, " f"clip={self.clip_negative})"

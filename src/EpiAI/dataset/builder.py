@@ -1,6 +1,7 @@
 """
 End-to-end dataset builder that wires every stage together.
 """
+
 from __future__ import annotations
 
 from .config import DatasetConfig
@@ -11,6 +12,7 @@ from .splitter import CitySplitter
 from .task_builder import FeatureTaskBuilder
 from .utils import shuffle_training_data
 from .windowing import flatten_city_windows_for_training, make_sliding_windows
+
 
 class MultiTargetCityDatasetBuilder:
     """
@@ -110,7 +112,7 @@ class MultiTargetCityDatasetBuilder:
                 train_input=train_input,
                 train_target=train_target,
                 train_x_mark=train_x_mark,
-                train_y_mark=train_y_mark,   # NEW
+                train_y_mark=train_y_mark,  # NEW
                 seed=self.config.shuffle_seed,
             )
 
@@ -125,18 +127,15 @@ class MultiTargetCityDatasetBuilder:
             train_input=train_input,
             train_target=train_target,
             train_x_mark=train_x_mark,
-            train_y_mark=train_y_mark,   # NEW
-
+            train_y_mark=train_y_mark,  # NEW
             val_input=val_input,
             val_target=val_target,
             val_x_mark=val_x_mark,
-            val_y_mark=val_y_mark,       # NEW
-
+            val_y_mark=val_y_mark,  # NEW
             test_input=test_input,
             test_target=test_target,
             test_x_mark=test_x_mark,
-            test_y_mark=test_y_mark,     # NEW
-
+            test_y_mark=test_y_mark,  # NEW
             raw_x=raw_x,
             raw_y=raw_y,
             raw_mark=raw_mark,

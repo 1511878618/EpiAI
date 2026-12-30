@@ -4,44 +4,11 @@ ResNet-based time series forecasting model (ResNet1D).
 
 from __future__ import annotations
 
-
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:
-    torch = None
-    class _MockModule:
-        class Module:
-            pass
-        class Linear:
-            pass
-        class Dropout:
-            pass
-        class ModuleList:
-            pass
-        class Identity:
-            pass
-        ReLU = Gelu = Sigmoid = Softplus = Tanh = Identity
-        BatchNorm1d = LayerNorm = Identity
-        Sequential = Identity
-        class Parameter:
-            pass
-        class init:
-            @staticmethod
-            def xavier_uniform_(x): return x
-            kaiming_uniform_ = zeros_ = ones_ = normal_ = xavier_uniform_
-        class functional:
-            @staticmethod
-            def relu(x): return x
-        functional.relu = staticmethod(lambda x: x)
-    nn = _MockModule
-    class _MockF:
-        @staticmethod
-        def relu(x): return x
-    F = _MockF
 from EpiAI.models.base import TorchMixin
 from EpiAI.models.registry import register
+
+from ._optional import functional, nn, torch
+
 
 class ResidualBlock1D(nn.Module):
     """
@@ -57,12 +24,12 @@ class ResidualBlock1D(nn.Module):
 
         padding = kernel_size // 2
 
-        self.conv1 = nn.Conv1d(in_channels, out_channels, kernel_size,
-                               stride=stride, padding=padding)
+        self.conv1 = nn.Conv1d(
+            in_channels, out_channels, kernel_size, stride=stride, padding=padding
+        )
         self.bn1 = nn.BatchNorm1d(out_channels)
 
-        self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size,
-                               stride=1, padding=padding)
+        self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size, stride=1, padding=padding)
         self.bn2 = nn.BatchNorm1d(out_channels)
 
         # shortcut 分支
@@ -77,11 +44,11 @@ class ResidualBlock1D(nn.Module):
     def forward(self, x):
         residual = self.shortcut(x)
 
-        out = F.relu(self.bn1(self.conv1(x)))
+        out = functional.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
 
         out = out + residual
-        out = F.relu(out)
+        out = functional.relu(out)
 
         return out
 
@@ -131,13 +98,7 @@ class ResNetForecaster(nn.Module, TorchMixin):
         # ===== ResNet 主体 =====
         blocks = []
         for _ in range(num_blocks):
-            blocks.append(
-                ResidualBlock1D(
-                    base_channels,
-                    base_channels,
-                    kernel_size=kernel_size
-                )
-            )
+            blocks.append(ResidualBlock1D(base_channels, base_channels, kernel_size=kernel_size))
         self.resnet = nn.Sequential(*blocks)
 
         # ===== 全局池化 =====
@@ -166,15 +127,15 @@ class ResNetForecaster(nn.Module, TorchMixin):
         x = self.resnet(x)
 
         # 展平时间+通道维 → FC 输出
-        x = x.reshape(bsz, -1)               # (B, C * T)
-        y = self.fc(x)                       # (B, horizon * target_dim)
+        x = x.reshape(bsz, -1)  # (B, C * T)
+        y = self.fc(x)  # (B, horizon * target_dim)
         y = y.reshape(bsz, self.horizon, self.target_dim)
 
         return y
 
     def reset_parameters(self):
         for m in self.modules():
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Linear):
+            if isinstance(m, (nn.Conv1d, nn.Linear)):
                 nn.init.kaiming_normal_(m.weight)
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)

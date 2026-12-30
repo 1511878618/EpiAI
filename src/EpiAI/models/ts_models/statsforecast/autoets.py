@@ -13,6 +13,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from EpiAI._compat import legacy_keywords
 from EpiAI.models.base import TSMixin
 from EpiAI.models.registry import register
 
@@ -55,9 +56,7 @@ class StatsAutoETS(TSMixin):
         **kwargs,
     ) -> None:
         if _SF_AutoETS is None:
-            raise ImportError(
-                "StatsForecast is required. Install with: pip install statsforecast"
-            )
+            raise ImportError("StatsForecast is required. Install with: pip install statsforecast")
 
         self.season_length = season_length
         self.model = model
@@ -86,9 +85,10 @@ class StatsAutoETS(TSMixin):
 
     # ── TSMixin interface ────────────────────────────────────────
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """Fit AutoETS on training sequence (X_train is ignored)."""
-        if X_train is not None:
+        if x_train is not None:
             raise ValueError("AutoETS does not support exogenous variables.")
 
         y = self._to_1d(y_train)
@@ -101,7 +101,8 @@ class StatsAutoETS(TSMixin):
         self._fitted = model
         return self
 
-    def predict_sequence(self, y_test, X_test=None, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, **kwargs):
         """Forecast the entire test period in one shot."""
         if self._fitted is None:
             raise RuntimeError("Model not fitted. Call fit_sequence() first.")
@@ -109,7 +110,8 @@ class StatsAutoETS(TSMixin):
         raw = self._fitted.predict(h=n_test)
         return self._clip(np.asarray(raw["mean"], dtype=float))
 
-    def forecast(self, n_periods: int, X_future=None):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None):
         """Forecast truly unknown future values."""
         if self._fitted is None:
             raise RuntimeError("Model not fitted. Call fit_sequence() first.")

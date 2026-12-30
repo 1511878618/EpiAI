@@ -10,40 +10,39 @@ Defines the contract for all pluggable components:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import List, Optional, Tuple
 
 import pandas as pd
 
-from .container import TimeSeriesData, SplitResult
-
+from .container import SplitResult, TimeSeriesData
 
 # ============================================================================
 # DataLoader
 # ============================================================================
 
+
 class DataLoader(ABC):
     """Load data from a file into a TimeSeriesData container."""
 
     @abstractmethod
-    def load(self, path: str) -> TimeSeriesData:
-        ...
+    def load(self, path: str) -> TimeSeriesData: ...
 
 
 # ============================================================================
 # SplitStrategy
 # ============================================================================
 
+
 class SplitStrategy(ABC):
     """Produce train / val / test index masks or direct subsets."""
 
     @abstractmethod
-    def split(self, data: TimeSeriesData) -> SplitResult:
-        ...
+    def split(self, data: TimeSeriesData) -> SplitResult: ...
 
 
 # ============================================================================
 # Transform
 # ============================================================================
+
 
 class Transform(ABC):
     """A single data transformation that operates on a DataFrame.
@@ -56,9 +55,9 @@ class Transform(ABC):
     def fit(
         self,
         df: pd.DataFrame,
-        target_cols: Optional[List[str]] = None,
-        feature_cols: Optional[List[str]] = None,
-    ) -> "Transform":
+        target_cols: list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> Transform:
         """Fit parameters on the *training* DataFrame.
 
         The default implementation is a no-op.  Override when the
@@ -74,27 +73,26 @@ class Transform(ABC):
     def inverse(self, df: pd.DataFrame) -> pd.DataFrame:
         """Reverse the transformation (only required for reversible
         transforms such as scalers used on the target variable)."""
-        raise NotImplementedError(
-            f"{type(self).__name__} does not support inverse."
-        )
+        raise NotImplementedError(f"{type(self).__name__} does not support inverse.")
 
 
 # ============================================================================
 # Helpers
 # ============================================================================
 
+
 class Compose(Transform):
     """Chain multiple Transforms and apply them in order."""
 
-    def __init__(self, transforms: List[Transform]) -> None:
+    def __init__(self, transforms: list[Transform]) -> None:
         self.transforms = transforms
 
     def fit(
         self,
         df: pd.DataFrame,
-        target_cols: Optional[List[str]] = None,
-        feature_cols: Optional[List[str]] = None,
-    ) -> "Compose":
+        target_cols: list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> Compose:
         for i, t in enumerate(self.transforms):
             t.fit(df, target_cols, feature_cols)
             # Each transform must learn on the output of preceding stages.

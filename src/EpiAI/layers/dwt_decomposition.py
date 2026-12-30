@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Sun Jan  5
 @author: Murad
@@ -7,29 +6,33 @@ mmurad@usf.edu
 https://github.com/Secure-and-Intelligent-Systems-Lab/WPMixer
 """
 
+import numpy as np
+import pywt
 import torch
 import torch.nn as nn
-import pywt
-import numpy as np
-import torch.nn.functional as F
 from torch.autograd import Function
+from torch.nn import functional
+
+from EpiAI._compat import legacy_keywords
 
 
 class Decomposition(nn.Module):
-    def __init__(self,
-                 input_length=[],
-                 pred_length=[],
-                 wavelet_name=[],
-                 level=[],
-                 batch_size=[],
-                 channel=[],
-                 d_model=[],
-                 tfactor=[],
-                 dfactor=[],
-                 device=[],
-                 no_decomposition=[],
-                 use_amp=[]):
-        super(Decomposition, self).__init__()
+    def __init__(
+        self,
+        input_length=(),
+        pred_length=(),
+        wavelet_name=(),
+        level=(),
+        batch_size=(),
+        channel=(),
+        d_model=(),
+        tfactor=(),
+        dfactor=(),
+        device=(),
+        no_decomposition=(),
+        use_amp=(),
+    ):
+        super().__init__()
         self.input_length = input_length
         self.pred_length = pred_length
         self.wavelet_name = wavelet_name
@@ -42,17 +45,27 @@ class Decomposition(nn.Module):
         self.use_amp = use_amp
         self.eps = 1e-5
 
-        self.dwt = DWT1DForward(wave=self.wavelet_name, J=self.level,
-                                use_amp=self.use_amp).cuda() if self.device.type == 'cuda' else DWT1DForward(
-            wave=self.wavelet_name, J=self.level, use_amp=self.use_amp)
-        self.idwt = DWT1DInverse(wave=self.wavelet_name,
-                                 use_amp=self.use_amp).cuda() if self.device.type == 'cuda' else DWT1DInverse(
-            wave=self.wavelet_name, use_amp=self.use_amp)
+        self.dwt = (
+            DWT1DForward(wave=self.wavelet_name, J=self.level, use_amp=self.use_amp).cuda()
+            if self.device.type == "cuda"
+            else DWT1DForward(wave=self.wavelet_name, J=self.level, use_amp=self.use_amp)
+        )
+        self.idwt = (
+            DWT1DInverse(wave=self.wavelet_name, use_amp=self.use_amp).cuda()
+            if self.device.type == "cuda"
+            else DWT1DInverse(wave=self.wavelet_name, use_amp=self.use_amp)
+        )
 
-        self.input_w_dim = self._dummy_forward(self.input_length) if not self.no_decomposition else [
-            self.input_length]  # length of the input seq after decompose
-        self.pred_w_dim = self._dummy_forward(self.pred_length) if not self.no_decomposition else [
-            self.pred_length]  # required length of the pred seq after decom
+        self.input_w_dim = (
+            self._dummy_forward(self.input_length)
+            if not self.no_decomposition
+            else [self.input_length]
+        )  # length of the input seq after decompose
+        self.pred_w_dim = (
+            self._dummy_forward(self.pred_length)
+            if not self.no_decomposition
+            else [self.pred_length]
+        )  # required length of the pred seq after decom
 
         self.tfactor = tfactor
         self.dfactor = dfactor
@@ -72,20 +85,18 @@ class Decomposition(nn.Module):
         return yl, yh
 
     def inv_transform(self, yl, yh):
-        if not self.no_decomposition:
-            x = self._wavelet_reverse_decompose(yl, yh)
-        else:
-            x = yl  # no decompose: returning the same value in x
-        return x
+        if self.no_decomposition:
+            return yl
+        return self._wavelet_reverse_decompose(yl, yh)
 
     def _dummy_forward(self, input_length):
         dummy_x = torch.ones((self.batch_size, self.channel, input_length)).to(self.device)
         yl, yh = self.dwt(dummy_x)
-        l = []
-        l.append(yl.shape[-1])
+        lengths = []
+        lengths.append(yl.shape[-1])
         for i in range(len(yh)):
-            l.append(yh[i].shape[-1])
-        return l
+            lengths.append(yh[i].shape[-1])
+        return lengths
 
     def _init_params(self):
         self.affine_weight = nn.Parameter(torch.ones((self.level + 1, self.channel)))
@@ -126,7 +137,7 @@ class Decomposition(nn.Module):
 
 ###############################################################################################
 """
-Following codes are combined from https://github.com/fbcotter/pytorch_wavelets. 
+Following codes are combined from https://github.com/fbcotter/pytorch_wavelets.
 To use Wavelet decomposition, you do not need to modify any of the codes below this line,
 we can just play with the class Decomposition(above)
 """
@@ -134,8 +145,9 @@ we can just play with the class Decomposition(above)
 
 ###############################################################################################
 
+
 class DWT1DForward(nn.Module):
-    """ Performs a 1d DWT Forward decomposition of an image
+    """Performs a 1d DWT Forward decomposition of an image
 
     Args:
         J (int): Number of levels of decomposition
@@ -146,9 +158,10 @@ class DWT1DForward(nn.Module):
             3) a tuple of numpy arrays (h0, h1)
         mode (str): 'zero', 'symmetric', 'reflect' or 'periodization'. The
             padding scheme
-        """
+    """
 
-    def __init__(self, J=1, wave='db1', mode='zero', use_amp=False):
+    @legacy_keywords(J="levels")
+    def __init__(self, levels=1, wave="db1", mode="zero", use_amp=False):
         super().__init__()
         self.use_amp = use_amp
         if isinstance(wave, str):
@@ -161,13 +174,13 @@ class DWT1DForward(nn.Module):
 
         # Prepare the filters - this makes them into column filters
         filts = prep_filt_afb1d(h0, h1)
-        self.register_buffer('h0', filts[0])
-        self.register_buffer('h1', filts[1])
-        self.J = J
+        self.register_buffer("h0", filts[0])
+        self.register_buffer("h1", filts[1])
+        self.J = levels
         self.mode = mode
 
     def forward(self, x):
-        """ Forward pass of the DWT.
+        """Forward pass of the DWT.
 
         Args:
             x (tensor): Input of shape :math:`(N, C_{in}, L_{in})`
@@ -184,7 +197,7 @@ class DWT1DForward(nn.Module):
         mode = mode_to_int(self.mode)
 
         # Do a multilevel transform
-        for j in range(self.J):
+        for _j in range(self.J):
             x0, x1 = AFB1D.apply(x0, self.h0, self.h1, mode, self.use_amp)
             highs.append(x1)
 
@@ -192,7 +205,7 @@ class DWT1DForward(nn.Module):
 
 
 class DWT1DInverse(nn.Module):
-    """ Performs a 1d DWT Inverse reconstruction of an image
+    """Performs a 1d DWT Inverse reconstruction of an image
 
     Args:
         wave (str or pywt.Wavelet or tuple(ndarray)): Which wavelet to use.
@@ -204,7 +217,7 @@ class DWT1DInverse(nn.Module):
             padding scheme
     """
 
-    def __init__(self, wave='db1', mode='zero', use_amp=False):
+    def __init__(self, wave="db1", mode="zero", use_amp=False):
         super().__init__()
         self.use_amp = use_amp
         if isinstance(wave, str):
@@ -217,8 +230,8 @@ class DWT1DInverse(nn.Module):
 
         # Prepare the filters
         filts = prep_filt_sfb1d(g0, g1)
-        self.register_buffer('g0', filts[0])
-        self.register_buffer('g1', filts[1])
+        self.register_buffer("g0", filts[0])
+        self.register_buffer("g1", filts[1])
         self.mode = mode
 
     def forward(self, coeffs):
@@ -253,23 +266,20 @@ def roll(x, n, dim, make_even=False):
     if n < 0:
         n = x.shape[dim] + n
 
-    if make_even and x.shape[dim] % 2 == 1:
-        end = 1
-    else:
-        end = 0
+    end = 1 if make_even and x.shape[dim] % 2 == 1 else 0
 
     if dim == 0:
-        return torch.cat((x[-n:], x[:-n + end]), dim=0)
+        return torch.cat((x[-n:], x[: -n + end]), dim=0)
     elif dim == 1:
-        return torch.cat((x[:, -n:], x[:, :-n + end]), dim=1)
+        return torch.cat((x[:, -n:], x[:, : -n + end]), dim=1)
     elif dim == 2 or dim == -2:
-        return torch.cat((x[:, :, -n:], x[:, :, :-n + end]), dim=2)
+        return torch.cat((x[:, :, -n:], x[:, :, : -n + end]), dim=2)
     elif dim == 3 or dim == -1:
-        return torch.cat((x[:, :, :, -n:], x[:, :, :, :-n + end]), dim=3)
+        return torch.cat((x[:, :, :, -n:], x[:, :, :, : -n + end]), dim=3)
 
 
-def mypad(x, pad, mode='constant', value=0):
-    """ Function to do numpy like padding on tensors. Only works for 2-D
+def mypad(x, pad, mode="constant", value=0):
+    """Function to do numpy like padding on tensors. Only works for 2-D
     padding.
 
     Inputs:
@@ -278,61 +288,61 @@ def mypad(x, pad, mode='constant', value=0):
         mode (str): 'symmetric', 'wrap', 'constant, 'reflect', 'replicate', or
             'zero'. The padding technique.
     """
-    if mode == 'symmetric':
+    if mode == "symmetric":
         # Vertical only
         if pad[0] == 0 and pad[1] == 0:
             m1, m2 = pad[2], pad[3]
-            l = x.shape[-2]
-            xe = reflect(np.arange(-m1, l + m2, dtype='int32'), -0.5, l - 0.5)
+            axis_length = x.shape[-2]
+            xe = reflect(np.arange(-m1, axis_length + m2, dtype="int32"), -0.5, axis_length - 0.5)
             return x[:, :, xe]
         # horizontal only
         elif pad[2] == 0 and pad[3] == 0:
             m1, m2 = pad[0], pad[1]
-            l = x.shape[-1]
-            xe = reflect(np.arange(-m1, l + m2, dtype='int32'), -0.5, l - 0.5)
+            axis_length = x.shape[-1]
+            xe = reflect(np.arange(-m1, axis_length + m2, dtype="int32"), -0.5, axis_length - 0.5)
             return x[:, :, :, xe]
         # Both
         else:
             m1, m2 = pad[0], pad[1]
             l1 = x.shape[-1]
-            xe_row = reflect(np.arange(-m1, l1 + m2, dtype='int32'), -0.5, l1 - 0.5)
+            xe_row = reflect(np.arange(-m1, l1 + m2, dtype="int32"), -0.5, l1 - 0.5)
             m1, m2 = pad[2], pad[3]
             l2 = x.shape[-2]
-            xe_col = reflect(np.arange(-m1, l2 + m2, dtype='int32'), -0.5, l2 - 0.5)
+            xe_col = reflect(np.arange(-m1, l2 + m2, dtype="int32"), -0.5, l2 - 0.5)
             i = np.outer(xe_col, np.ones(xe_row.shape[0]))
             j = np.outer(np.ones(xe_col.shape[0]), xe_row)
             return x[:, :, i, j]
-    elif mode == 'periodic':
+    elif mode == "periodic":
         # Vertical only
         if pad[0] == 0 and pad[1] == 0:
             xe = np.arange(x.shape[-2])
-            xe = np.pad(xe, (pad[2], pad[3]), mode='wrap')
+            xe = np.pad(xe, (pad[2], pad[3]), mode="wrap")
             return x[:, :, xe]
         # Horizontal only
         elif pad[2] == 0 and pad[3] == 0:
             xe = np.arange(x.shape[-1])
-            xe = np.pad(xe, (pad[0], pad[1]), mode='wrap')
+            xe = np.pad(xe, (pad[0], pad[1]), mode="wrap")
             return x[:, :, :, xe]
         # Both
         else:
             xe_col = np.arange(x.shape[-2])
-            xe_col = np.pad(xe_col, (pad[2], pad[3]), mode='wrap')
+            xe_col = np.pad(xe_col, (pad[2], pad[3]), mode="wrap")
             xe_row = np.arange(x.shape[-1])
-            xe_row = np.pad(xe_row, (pad[0], pad[1]), mode='wrap')
+            xe_row = np.pad(xe_row, (pad[0], pad[1]), mode="wrap")
             i = np.outer(xe_col, np.ones(xe_row.shape[0]))
             j = np.outer(np.ones(xe_col.shape[0]), xe_row)
             return x[:, :, i, j]
 
-    elif mode == 'constant' or mode == 'reflect' or mode == 'replicate':
-        return F.pad(x, pad, mode, value)
-    elif mode == 'zero':
-        return F.pad(x, pad)
+    elif mode == "constant" or mode == "reflect" or mode == "replicate":
+        return functional.pad(x, pad, mode, value)
+    elif mode == "zero":
+        return functional.pad(x, pad)
     else:
-        raise ValueError("Unkown pad type: {}".format(mode))
+        raise ValueError(f"Unkown pad type: {mode}")
 
 
-def afb1d(x, h0, h1, use_amp, mode='zero', dim=-1):
-    """ 1D analysis filter bank (along one dimension only) of an image
+def afb1d(x, h0, h1, use_amp, mode="zero", dim=-1):
+    """1D analysis filter bank (along one dimension only) of an image
 
     Inputs:
         x (tensor): 4D input with the last two dimensions the spatial input
@@ -350,85 +360,88 @@ def afb1d(x, h0, h1, use_amp, mode='zero', dim=-1):
         lohi: lowpass and highpass subbands concatenated along the channel
             dimension
     """
-    C = x.shape[1]
+    channels = x.shape[1]
     # Convert the dim to positive
     d = dim % 4
     s = (2, 1) if d == 2 else (1, 2)
-    N = x.shape[d]
+    count = x.shape[d]
     # If h0, h1 are not tensors, make them. If they are, then assume that they
     # are in the right order
     if not isinstance(h0, torch.Tensor):
-        h0 = torch.tensor(np.copy(np.array(h0).ravel()[::-1]),
-                          dtype=torch.float, device=x.device)
+        h0 = torch.tensor(np.copy(np.array(h0).ravel()[::-1]), dtype=torch.float, device=x.device)
     if not isinstance(h1, torch.Tensor):
-        h1 = torch.tensor(np.copy(np.array(h1).ravel()[::-1]),
-                          dtype=torch.float, device=x.device)
-    L = h0.numel()
-    L2 = L // 2
+        h1 = torch.tensor(np.copy(np.array(h1).ravel()[::-1]), dtype=torch.float, device=x.device)
+    length = h0.numel()
+    second_length = length // 2
     shape = [1, 1, 1, 1]
-    shape[d] = L
+    shape[d] = length
     # If h aren't in the right shape, make them so
     if h0.shape != tuple(shape):
         h0 = h0.reshape(*shape)
     if h1.shape != tuple(shape):
         h1 = h1.reshape(*shape)
-    h = torch.cat([h0, h1] * C, dim=0)
+    h = torch.cat([h0, h1] * channels, dim=0)
 
-    if mode == 'per' or mode == 'periodization':
+    if mode == "per" or mode == "periodization":
         if x.shape[dim] % 2 == 1:
             if d == 2:
                 x = torch.cat((x, x[:, :, -1:]), dim=2)
             else:
                 x = torch.cat((x, x[:, :, :, -1:]), dim=3)
-            N += 1
-        x = roll(x, -L2, dim=d)
-        pad = (L - 1, 0) if d == 2 else (0, L - 1)
+            count += 1
+        x = roll(x, -second_length, dim=d)
+        pad = (length - 1, 0) if d == 2 else (0, length - 1)
         if use_amp:
             with torch.cuda.amp.autocast():  # for mixed precision
-                lohi = F.conv2d(x, h, padding=pad, stride=s, groups=C)
+                lohi = functional.conv2d(x, h, padding=pad, stride=s, groups=channels)
         else:
-            lohi = F.conv2d(x, h, padding=pad, stride=s, groups=C)
-        N2 = N // 2
+            lohi = functional.conv2d(x, h, padding=pad, stride=s, groups=channels)
+        second_count = count // 2
         if d == 2:
-            lohi[:, :, :L2] = lohi[:, :, :L2] + lohi[:, :, N2:N2 + L2]
-            lohi = lohi[:, :, :N2]
+            lohi[:, :, :second_length] = (
+                lohi[:, :, :second_length] + lohi[:, :, second_count : second_count + second_length]
+            )
+            lohi = lohi[:, :, :second_count]
         else:
-            lohi[:, :, :, :L2] = lohi[:, :, :, :L2] + lohi[:, :, :, N2:N2 + L2]
-            lohi = lohi[:, :, :, :N2]
+            lohi[:, :, :, :second_length] = (
+                lohi[:, :, :, :second_length]
+                + lohi[:, :, :, second_count : second_count + second_length]
+            )
+            lohi = lohi[:, :, :, :second_count]
     else:
         # Calculate the pad size
-        outsize = pywt.dwt_coeff_len(N, L, mode=mode)
-        p = 2 * (outsize - 1) - N + L
-        if mode == 'zero':
+        outsize = pywt.dwt_coeff_len(count, length, mode=mode)
+        p = 2 * (outsize - 1) - count + length
+        if mode == "zero":
             # Sadly, pytorch only allows for same padding before and after, if
             # we need to do more padding after for odd length signals, have to
             # prepad
             if p % 2 == 1:
                 pad = (0, 0, 0, 1) if d == 2 else (0, 1, 0, 0)
-                x = F.pad(x, pad)
+                x = functional.pad(x, pad)
             pad = (p // 2, 0) if d == 2 else (0, p // 2)
             # Calculate the high and lowpass
             if use_amp:
                 with torch.cuda.amp.autocast():
-                    lohi = F.conv2d(x, h, padding=pad, stride=s, groups=C)
+                    lohi = functional.conv2d(x, h, padding=pad, stride=s, groups=channels)
             else:
-                lohi = F.conv2d(x, h, padding=pad, stride=s, groups=C)
-        elif mode == 'symmetric' or mode == 'reflect' or mode == 'periodic':
+                lohi = functional.conv2d(x, h, padding=pad, stride=s, groups=channels)
+        elif mode == "symmetric" or mode == "reflect" or mode == "periodic":
             pad = (0, 0, p // 2, (p + 1) // 2) if d == 2 else (p // 2, (p + 1) // 2, 0, 0)
             x = mypad(x, pad=pad, mode=mode)
             if use_amp:
                 with torch.cuda.amp.autocast():
-                    lohi = F.conv2d(x, h, stride=s, groups=C)
+                    lohi = functional.conv2d(x, h, stride=s, groups=channels)
             else:
-                lohi = F.conv2d(x, h, stride=s, groups=C)
+                lohi = functional.conv2d(x, h, stride=s, groups=channels)
         else:
-            raise ValueError("Unkown pad type: {}".format(mode))
+            raise ValueError(f"Unkown pad type: {mode}")
 
     return lohi
 
 
-def afb1d_atrous(x, h0, h1, mode='periodic', dim=-1, dilation=1):
-    """ 1D analysis filter bank (along one dimension only) of an image without
+def afb1d_atrous(x, h0, h1, mode="periodic", dim=-1, dilation=1):
+    """1D analysis filter bank (along one dimension only) of an image without
     downsampling. Does the a trous algorithm.
 
     Inputs:
@@ -448,53 +461,52 @@ def afb1d_atrous(x, h0, h1, mode='periodic', dim=-1, dilation=1):
         lohi: lowpass and highpass subbands concatenated along the channel
             dimension
     """
-    C = x.shape[1]
+    channels = x.shape[1]
     # Convert the dim to positive
     d = dim % 4
     # If h0, h1 are not tensors, make them. If they are, then assume that they
     # are in the right order
     if not isinstance(h0, torch.Tensor):
-        h0 = torch.tensor(np.copy(np.array(h0).ravel()[::-1]),
-                          dtype=torch.float, device=x.device)
+        h0 = torch.tensor(np.copy(np.array(h0).ravel()[::-1]), dtype=torch.float, device=x.device)
     if not isinstance(h1, torch.Tensor):
-        h1 = torch.tensor(np.copy(np.array(h1).ravel()[::-1]),
-                          dtype=torch.float, device=x.device)
-    L = h0.numel()
+        h1 = torch.tensor(np.copy(np.array(h1).ravel()[::-1]), dtype=torch.float, device=x.device)
+    length = h0.numel()
     shape = [1, 1, 1, 1]
-    shape[d] = L
+    shape[d] = length
     # If h aren't in the right shape, make them so
     if h0.shape != tuple(shape):
         h0 = h0.reshape(*shape)
     if h1.shape != tuple(shape):
         h1 = h1.reshape(*shape)
-    h = torch.cat([h0, h1] * C, dim=0)
+    h = torch.cat([h0, h1] * channels, dim=0)
 
     # Calculate the pad size
-    L2 = (L * dilation) // 2
-    pad = (0, 0, L2 - dilation, L2) if d == 2 else (L2 - dilation, L2, 0, 0)
+    second_length = (length * dilation) // 2
+    pad = (
+        (0, 0, second_length - dilation, second_length)
+        if d == 2
+        else (second_length - dilation, second_length, 0, 0)
+    )
     x = mypad(x, pad=pad, mode=mode)
-    lohi = F.conv2d(x, h, groups=C, dilation=dilation)
+    lohi = functional.conv2d(x, h, groups=channels, dilation=dilation)
 
     return lohi
 
 
-def sfb1d(lo, hi, g0, g1, use_amp, mode='zero', dim=-1):
-    """ 1D synthesis filter bank of an image tensor
-    """
-    C = lo.shape[1]
+def sfb1d(lo, hi, g0, g1, use_amp, mode="zero", dim=-1):
+    """1D synthesis filter bank of an image tensor"""
+    channels = lo.shape[1]
     d = dim % 4
     # If g0, g1 are not tensors, make them. If they are, then assume that they
     # are in the right order
     if not isinstance(g0, torch.Tensor):
-        g0 = torch.tensor(np.copy(np.array(g0).ravel()),
-                          dtype=torch.float, device=lo.device)
+        g0 = torch.tensor(np.copy(np.array(g0).ravel()), dtype=torch.float, device=lo.device)
     if not isinstance(g1, torch.Tensor):
-        g1 = torch.tensor(np.copy(np.array(g1).ravel()),
-                          dtype=torch.float, device=lo.device)
-    L = g0.numel()
+        g1 = torch.tensor(np.copy(np.array(g1).ravel()), dtype=torch.float, device=lo.device)
+    length = g0.numel()
     shape = [1, 1, 1, 1]
-    shape[d] = L
-    N = 2 * lo.shape[d]
+    shape[d] = length
+    count = 2 * lo.shape[d]
     # If g aren't in the right shape, make them so
     if g0.shape != tuple(shape):
         g0 = g0.reshape(*shape)
@@ -502,80 +514,85 @@ def sfb1d(lo, hi, g0, g1, use_amp, mode='zero', dim=-1):
         g1 = g1.reshape(*shape)
 
     s = (2, 1) if d == 2 else (1, 2)
-    g0 = torch.cat([g0] * C, dim=0)
-    g1 = torch.cat([g1] * C, dim=0)
-    if mode == 'per' or mode == 'periodization':
+    g0 = torch.cat([g0] * channels, dim=0)
+    g1 = torch.cat([g1] * channels, dim=0)
+    if mode == "per" or mode == "periodization":
         if use_amp:
             with torch.cuda.amp.autocast():
-                y = F.conv_transpose2d(lo, g0, stride=s, groups=C) + \
-                    F.conv_transpose2d(hi, g1, stride=s, groups=C)
+                y = functional.conv_transpose2d(
+                    lo, g0, stride=s, groups=channels
+                ) + functional.conv_transpose2d(hi, g1, stride=s, groups=channels)
         else:
-            y = F.conv_transpose2d(lo, g0, stride=s, groups=C) + \
-                F.conv_transpose2d(hi, g1, stride=s, groups=C)
+            y = functional.conv_transpose2d(
+                lo, g0, stride=s, groups=channels
+            ) + functional.conv_transpose2d(hi, g1, stride=s, groups=channels)
         if d == 2:
-            y[:, :, :L - 2] = y[:, :, :L - 2] + y[:, :, N:N + L - 2]
-            y = y[:, :, :N]
+            y[:, :, : length - 2] = y[:, :, : length - 2] + y[:, :, count : count + length - 2]
+            y = y[:, :, :count]
         else:
-            y[:, :, :, :L - 2] = y[:, :, :, :L - 2] + y[:, :, :, N:N + L - 2]
-            y = y[:, :, :, :N]
-        y = roll(y, 1 - L // 2, dim=dim)
+            y[:, :, :, : length - 2] = (
+                y[:, :, :, : length - 2] + y[:, :, :, count : count + length - 2]
+            )
+            y = y[:, :, :, :count]
+        y = roll(y, 1 - length // 2, dim=dim)
     else:
-        if mode == 'zero' or mode == 'symmetric' or mode == 'reflect' or \
-                mode == 'periodic':
-            pad = (L - 2, 0) if d == 2 else (0, L - 2)
+        if mode == "zero" or mode == "symmetric" or mode == "reflect" or mode == "periodic":
+            pad = (length - 2, 0) if d == 2 else (0, length - 2)
             if use_amp:
                 with torch.cuda.amp.autocast():
-                    y = F.conv_transpose2d(lo, g0, stride=s, padding=pad, groups=C) + \
-                        F.conv_transpose2d(hi, g1, stride=s, padding=pad, groups=C)
+                    y = functional.conv_transpose2d(
+                        lo, g0, stride=s, padding=pad, groups=channels
+                    ) + functional.conv_transpose2d(hi, g1, stride=s, padding=pad, groups=channels)
             else:
-                y = F.conv_transpose2d(lo, g0, stride=s, padding=pad, groups=C) + \
-                    F.conv_transpose2d(hi, g1, stride=s, padding=pad, groups=C)
+                y = functional.conv_transpose2d(
+                    lo, g0, stride=s, padding=pad, groups=channels
+                ) + functional.conv_transpose2d(hi, g1, stride=s, padding=pad, groups=channels)
         else:
-            raise ValueError("Unkown pad type: {}".format(mode))
+            raise ValueError(f"Unkown pad type: {mode}")
 
     return y
 
 
 def mode_to_int(mode):
-    if mode == 'zero':
+    if mode == "zero":
         return 0
-    elif mode == 'symmetric':
+    elif mode == "symmetric":
         return 1
-    elif mode == 'per' or mode == 'periodization':
+    elif mode == "per" or mode == "periodization":
         return 2
-    elif mode == 'constant':
+    elif mode == "constant":
         return 3
-    elif mode == 'reflect':
+    elif mode == "reflect":
         return 4
-    elif mode == 'replicate':
+    elif mode == "replicate":
         return 5
-    elif mode == 'periodic':
+    elif mode == "periodic":
         return 6
     else:
-        raise ValueError("Unkown pad type: {}".format(mode))
+        raise ValueError(f"Unkown pad type: {mode}")
 
 
 def int_to_mode(mode):
     if mode == 0:
-        return 'zero'
+        return "zero"
     elif mode == 1:
-        return 'symmetric'
+        return "symmetric"
     elif mode == 2:
-        return 'periodization'
+        return "periodization"
     elif mode == 3:
-        return 'constant'
+        return "constant"
     elif mode == 4:
-        return 'reflect'
+        return "reflect"
     elif mode == 5:
-        return 'replicate'
+        return "replicate"
     elif mode == 6:
-        return 'periodic'
+        return "periodic"
     else:
-        raise ValueError("Unkown pad type: {}".format(mode))
+        raise ValueError(f"Unkown pad type: {mode}")
 
 
 class AFB2D(Function):
-    """ Does a single level 2d wavelet decomposition of an input. Does separate
+    """Does a single level 2d wavelet decomposition of an input. Does separate
     row and column filtering by two calls to
     :py:func:`pytorch_wavelets.dwt.lowlevel.afb1d`
 
@@ -623,16 +640,16 @@ class AFB2D(Function):
             hi = sfb1d(hl, hh, h0_col, h1_col, mode=mode, dim=2)
             dx = sfb1d(lo, hi, h0_row, h1_row, mode=mode, dim=3)
             if dx.shape[-2] > ctx.shape[-2] and dx.shape[-1] > ctx.shape[-1]:
-                dx = dx[:, :, :ctx.shape[-2], :ctx.shape[-1]]
+                dx = dx[:, :, : ctx.shape[-2], : ctx.shape[-1]]
             elif dx.shape[-2] > ctx.shape[-2]:
-                dx = dx[:, :, :ctx.shape[-2]]
+                dx = dx[:, :, : ctx.shape[-2]]
             elif dx.shape[-1] > ctx.shape[-1]:
-                dx = dx[:, :, :, :ctx.shape[-1]]
+                dx = dx[:, :, :, : ctx.shape[-1]]
         return dx, None, None, None, None, None
 
 
 class AFB1D(Function):
-    """ Does a single level 1d wavelet decomposition of an input.
+    """Does a single level 1d wavelet decomposition of an input.
 
     Needs to have the tensors in the right form. Because this function defines
     its own backward pass, saves on memory by not having to save the input
@@ -688,13 +705,13 @@ class AFB1D(Function):
 
             # Check for odd input
             if dx.shape[2] > ctx.shape:
-                dx = dx[:, :, :ctx.shape]
+                dx = dx[:, :, : ctx.shape]
 
         return dx, None, None, None, None, None
 
 
-def afb2d(x, filts, mode='zero'):
-    """ Does a single level 2d wavelet decomposition of an input. Does separate
+def afb2d(x, filts, mode="zero"):
+    """Does a single level 2d wavelet decomposition of an input. Does separate
     row and column filtering by two calls to
     :py:func:`pytorch_wavelets.dwt.lowlevel.afb1d`
 
@@ -719,8 +736,7 @@ def afb2d(x, filts, mode='zero'):
     if len(filts) == 2:
         h0, h1 = filts
         if True in tensorize:
-            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(
-                h0, h1, device=x.device)
+            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(h0, h1, device=x.device)
         else:
             h0_col = h0
             h0_row = h0.transpose(2, 3)
@@ -728,8 +744,7 @@ def afb2d(x, filts, mode='zero'):
             h1_row = h1.transpose(2, 3)
     elif len(filts) == 4:
         if True in tensorize:
-            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(
-                *filts, device=x.device)
+            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(*filts, device=x.device)
         else:
             h0_col, h1_col, h0_row, h1_row = filts
     else:
@@ -741,8 +756,8 @@ def afb2d(x, filts, mode='zero'):
     return y
 
 
-def afb2d_atrous(x, filts, mode='periodization', dilation=1):
-    """ Does a single level 2d wavelet decomposition of an input. Does separate
+def afb2d_atrous(x, filts, mode="periodization", dilation=1):
+    """Does a single level 2d wavelet decomposition of an input. Does separate
     row and column filtering by two calls to
     :py:func:`pytorch_wavelets.dwt.lowlevel.afb1d`
 
@@ -768,8 +783,7 @@ def afb2d_atrous(x, filts, mode='periodization', dilation=1):
     if len(filts) == 2:
         h0, h1 = filts
         if True in tensorize:
-            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(
-                h0, h1, device=x.device)
+            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(h0, h1, device=x.device)
         else:
             h0_col = h0
             h0_row = h0.transpose(2, 3)
@@ -777,8 +791,7 @@ def afb2d_atrous(x, filts, mode='periodization', dilation=1):
             h1_row = h1.transpose(2, 3)
     elif len(filts) == 4:
         if True in tensorize:
-            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(
-                *filts, device=x.device)
+            h0_col, h1_col, h0_row, h1_row = prep_filt_afb2d(*filts, device=x.device)
         else:
             h0_col, h1_col, h0_row, h1_row = filts
     else:
@@ -790,8 +803,8 @@ def afb2d_atrous(x, filts, mode='periodization', dilation=1):
     return y
 
 
-def afb2d_nonsep(x, filts, mode='zero'):
-    """ Does a 1 level 2d wavelet decomposition of an input. Doesn't do separate
+def afb2d_nonsep(x, filts, mode="zero"):
+    """Does a 1 level 2d wavelet decomposition of an input. Doesn't do separate
     row and column filtering.
 
     Inputs:
@@ -808,66 +821,64 @@ def afb2d_nonsep(x, filts, mode='zero'):
     Returns:
         y: Tensor of shape (N, C, 4, H, W)
     """
-    C = x.shape[1]
-    Ny = x.shape[2]
-    Nx = x.shape[3]
+    channels = x.shape[1]
+    num_y = x.shape[2]
+    num_x = x.shape[3]
 
     # Check the filter inputs
     if isinstance(filts, (tuple, list)):
         if len(filts) == 2:
             filts = prep_filt_afb2d_nonsep(filts[0], filts[1], device=x.device)
         else:
-            filts = prep_filt_afb2d_nonsep(
-                filts[0], filts[1], filts[2], filts[3], device=x.device)
-    f = torch.cat([filts] * C, dim=0)
-    Ly = f.shape[2]
-    Lx = f.shape[3]
+            filts = prep_filt_afb2d_nonsep(filts[0], filts[1], filts[2], filts[3], device=x.device)
+    f = torch.cat([filts] * channels, dim=0)
+    length_y = f.shape[2]
+    length_x = f.shape[3]
 
-    if mode == 'periodization' or mode == 'per':
+    if mode == "periodization" or mode == "per":
         if x.shape[2] % 2 == 1:
             x = torch.cat((x, x[:, :, -1:]), dim=2)
-            Ny += 1
+            num_y += 1
         if x.shape[3] % 2 == 1:
             x = torch.cat((x, x[:, :, :, -1:]), dim=3)
-            Nx += 1
-        pad = (Ly - 1, Lx - 1)
+            num_x += 1
+        pad = (length_y - 1, length_x - 1)
         stride = (2, 2)
-        x = roll(roll(x, -Ly // 2, dim=2), -Lx // 2, dim=3)
-        y = F.conv2d(x, f, padding=pad, stride=stride, groups=C)
-        y[:, :, :Ly // 2] += y[:, :, Ny // 2:Ny // 2 + Ly // 2]
-        y[:, :, :, :Lx // 2] += y[:, :, :, Nx // 2:Nx // 2 + Lx // 2]
-        y = y[:, :, :Ny // 2, :Nx // 2]
-    elif mode == 'zero' or mode == 'symmetric' or mode == 'reflect':
+        x = roll(roll(x, -length_y // 2, dim=2), -length_x // 2, dim=3)
+        y = functional.conv2d(x, f, padding=pad, stride=stride, groups=channels)
+        y[:, :, : length_y // 2] += y[:, :, num_y // 2 : num_y // 2 + length_y // 2]
+        y[:, :, :, : length_x // 2] += y[:, :, :, num_x // 2 : num_x // 2 + length_x // 2]
+        y = y[:, :, : num_y // 2, : num_x // 2]
+    elif mode == "zero" or mode == "symmetric" or mode == "reflect":
         # Calculate the pad size
-        out1 = pywt.dwt_coeff_len(Ny, Ly, mode=mode)
-        out2 = pywt.dwt_coeff_len(Nx, Lx, mode=mode)
-        p1 = 2 * (out1 - 1) - Ny + Ly
-        p2 = 2 * (out2 - 1) - Nx + Lx
-        if mode == 'zero':
+        out1 = pywt.dwt_coeff_len(num_y, length_y, mode=mode)
+        out2 = pywt.dwt_coeff_len(num_x, length_x, mode=mode)
+        p1 = 2 * (out1 - 1) - num_y + length_y
+        p2 = 2 * (out2 - 1) - num_x + length_x
+        if mode == "zero":
             # Sadly, pytorch only allows for same padding before and after, if
             # we need to do more padding after for odd length signals, have to
             # prepad
             if p1 % 2 == 1 and p2 % 2 == 1:
-                x = F.pad(x, (0, 1, 0, 1))
+                x = functional.pad(x, (0, 1, 0, 1))
             elif p1 % 2 == 1:
-                x = F.pad(x, (0, 0, 0, 1))
+                x = functional.pad(x, (0, 0, 0, 1))
             elif p2 % 2 == 1:
-                x = F.pad(x, (0, 1, 0, 0))
+                x = functional.pad(x, (0, 1, 0, 0))
             # Calculate the high and lowpass
-            y = F.conv2d(
-                x, f, padding=(p1 // 2, p2 // 2), stride=2, groups=C)
-        elif mode == 'symmetric' or mode == 'reflect' or mode == 'periodic':
+            y = functional.conv2d(x, f, padding=(p1 // 2, p2 // 2), stride=2, groups=channels)
+        elif mode == "symmetric" or mode == "reflect" or mode == "periodic":
             pad = (p2 // 2, (p2 + 1) // 2, p1 // 2, (p1 + 1) // 2)
             x = mypad(x, pad=pad, mode=mode)
-            y = F.conv2d(x, f, stride=2, groups=C)
+            y = functional.conv2d(x, f, stride=2, groups=channels)
     else:
-        raise ValueError("Unkown pad type: {}".format(mode))
+        raise ValueError(f"Unkown pad type: {mode}")
 
     return y
 
 
-def sfb2d(ll, lh, hl, hh, filts, mode='zero'):
-    """ Does a single level 2d wavelet reconstruction of wavelet coefficients.
+def sfb2d(ll, lh, hl, hh, filts, mode="zero"):
+    """Does a single level 2d wavelet reconstruction of wavelet coefficients.
     Does separate row and column filtering by two calls to
     :py:func:`pytorch_wavelets.dwt.lowlevel.sfb1d`
 
@@ -914,7 +925,7 @@ def sfb2d(ll, lh, hl, hh, filts, mode='zero'):
 
 
 class SFB2D(Function):
-    """ Does a single level 2d wavelet decomposition of an input. Does separate
+    """Does a single level 2d wavelet decomposition of an input. Does separate
     row and column filtering by two calls to
     :py:func:`pytorch_wavelets.dwt.lowlevel.afb1d`
 
@@ -965,7 +976,7 @@ class SFB2D(Function):
 
 
 class SFB1D(Function):
-    """ Does a single level 1d wavelet decomposition of an input.
+    """Does a single level 1d wavelet decomposition of an input.
 
     Needs to have the tensors in the right form. Because this function defines
     its own backward pass, saves on memory by not having to save the input
@@ -1006,7 +1017,10 @@ class SFB1D(Function):
         if ctx.needs_input_grad[0]:
             mode = ctx.mode
             use_amp = ctx.use_amp
-            g0, g1, = ctx.saved_tensors
+            (
+                g0,
+                g1,
+            ) = ctx.saved_tensors
             dy = dy[:, :, None, :]
 
             dx = afb1d(dy, g0, g1, use_amp, mode=mode, dim=3)
@@ -1016,8 +1030,8 @@ class SFB1D(Function):
         return dlow, dhigh, None, None, None, None, None
 
 
-def sfb2d_nonsep(coeffs, filts, mode='zero'):
-    """ Does a single level 2d wavelet reconstruction of wavelet coefficients.
+def sfb2d_nonsep(coeffs, filts, mode="zero"):
+    """Does a single level 2d wavelet reconstruction of wavelet coefficients.
     Does not do separable filtering.
 
     Inputs:
@@ -1035,44 +1049,42 @@ def sfb2d_nonsep(coeffs, filts, mode='zero'):
             input size.  Otherwise, the output size will be slightly larger than
             half.
     """
-    C = coeffs.shape[1]
-    Ny = coeffs.shape[-2]
-    Nx = coeffs.shape[-1]
+    channels = coeffs.shape[1]
+    num_y = coeffs.shape[-2]
+    num_x = coeffs.shape[-1]
 
     # Check the filter inputs - should be in the form of a torch tensor, but if
     # not, tensorize it here.
     if isinstance(filts, (tuple, list)):
         if len(filts) == 2:
-            filts = prep_filt_sfb2d_nonsep(filts[0], filts[1],
-                                           device=coeffs.device)
+            filts = prep_filt_sfb2d_nonsep(filts[0], filts[1], device=coeffs.device)
         elif len(filts) == 4:
             filts = prep_filt_sfb2d_nonsep(
-                filts[0], filts[1], filts[2], filts[3], device=coeffs.device)
+                filts[0], filts[1], filts[2], filts[3], device=coeffs.device
+            )
         else:
             raise ValueError("Unkown form for input filts")
-    f = torch.cat([filts] * C, dim=0)
-    Ly = f.shape[2]
-    Lx = f.shape[3]
+    f = torch.cat([filts] * channels, dim=0)
+    length_y = f.shape[2]
+    length_x = f.shape[3]
 
     x = coeffs.reshape(coeffs.shape[0], -1, coeffs.shape[-2], coeffs.shape[-1])
-    if mode == 'periodization' or mode == 'per':
-        ll = F.conv_transpose2d(x, f, groups=C, stride=2)
-        ll[:, :, :Ly - 2] += ll[:, :, 2 * Ny:2 * Ny + Ly - 2]
-        ll[:, :, :, :Lx - 2] += ll[:, :, :, 2 * Nx:2 * Nx + Lx - 2]
-        ll = ll[:, :, :2 * Ny, :2 * Nx]
-        ll = roll(roll(ll, 1 - Ly // 2, dim=2), 1 - Lx // 2, dim=3)
-    elif mode == 'symmetric' or mode == 'zero' or mode == 'reflect' or \
-            mode == 'periodic':
-        pad = (Ly - 2, Lx - 2)
-        ll = F.conv_transpose2d(x, f, padding=pad, groups=C, stride=2)
+    if mode == "periodization" or mode == "per":
+        ll = functional.conv_transpose2d(x, f, groups=channels, stride=2)
+        ll[:, :, : length_y - 2] += ll[:, :, 2 * num_y : 2 * num_y + length_y - 2]
+        ll[:, :, :, : length_x - 2] += ll[:, :, :, 2 * num_x : 2 * num_x + length_x - 2]
+        ll = ll[:, :, : 2 * num_y, : 2 * num_x]
+        ll = roll(roll(ll, 1 - length_y // 2, dim=2), 1 - length_x // 2, dim=3)
+    elif mode == "symmetric" or mode == "zero" or mode == "reflect" or mode == "periodic":
+        pad = (length_y - 2, length_x - 2)
+        ll = functional.conv_transpose2d(x, f, padding=pad, groups=channels, stride=2)
     else:
-        raise ValueError("Unkown pad type: {}".format(mode))
+        raise ValueError(f"Unkown pad type: {mode}")
 
     return ll.contiguous()
 
 
-def prep_filt_afb2d_nonsep(h0_col, h1_col, h0_row=None, h1_row=None,
-                           device=None):
+def prep_filt_afb2d_nonsep(h0_col, h1_col, h0_row=None, h1_row=None, device=None):
     """
     Prepares the filters to be of the right form for the afb2d_nonsep function.
     In particular, makes 2d point spread functions, and mirror images them in
@@ -1100,14 +1112,15 @@ def prep_filt_afb2d_nonsep(h0_col, h1_col, h0_row=None, h1_row=None,
     lh = np.outer(h1_col, h0_row)
     hl = np.outer(h0_col, h1_row)
     hh = np.outer(h1_col, h1_row)
-    filts = np.stack([ll[None, ::-1, ::-1], lh[None, ::-1, ::-1],
-                      hl[None, ::-1, ::-1], hh[None, ::-1, ::-1]], axis=0)
+    filts = np.stack(
+        [ll[None, ::-1, ::-1], lh[None, ::-1, ::-1], hl[None, ::-1, ::-1], hh[None, ::-1, ::-1]],
+        axis=0,
+    )
     filts = torch.tensor(filts, dtype=torch.get_default_dtype(), device=device)
     return filts
 
 
-def prep_filt_sfb2d_nonsep(g0_col, g1_col, g0_row=None, g1_row=None,
-                           device=None):
+def prep_filt_sfb2d_nonsep(g0_col, g1_col, g0_row=None, g1_row=None, device=None):
     """
     Prepares the filters to be of the right form for the sfb2d_nonsep function.
     In particular, makes 2d point spread functions. Does not mirror image them

@@ -1,4 +1,5 @@
 import numpy as np
+
 try:
     from tabpfn import TabPFNRegressor
 except ImportError:
@@ -7,9 +8,9 @@ else:
     _HAS_TABPFN = True
 
 
-
 from EpiAI.models.base import SklearnMixin
 from EpiAI.models.registry import register
+
 
 @register("TabPFN")
 class TabPFNMultiForecaster(SklearnMixin):
@@ -61,26 +62,28 @@ class TabPFNMultiForecaster(SklearnMixin):
             y = y[..., None]
 
         if y.ndim != 3:
-            raise ValueError(f"`y` must have shape (N, horizon) or (N, horizon, target_dim), got {y.shape}.")
+            raise ValueError(
+                f"`y` must have shape (N, horizon) or (N, horizon, target_dim), got {y.shape}."
+            )
 
         return y
 
     def fit(self, x, y):
-        X = self._flatten_x(x)
+        features = self._flatten_x(x)
         y = self._prepare_y(y)
 
         for h in range(self.horizon):
             for t in range(self.target_dim):
-                self.models[h][t].fit(X, y[:, h, t])
+                self.models[h][t].fit(features, y[:, h, t])
 
     def predict(self, x):
-        X = self._flatten_x(x)
-        N = X.shape[0]
+        features = self._flatten_x(x)
+        count = features.shape[0]
 
-        preds = np.zeros((N, self.horizon, self.target_dim), dtype=np.float32)
+        preds = np.zeros((count, self.horizon, self.target_dim), dtype=np.float32)
 
         for h in range(self.horizon):
             for t in range(self.target_dim):
-                preds[:, h, t] = self.models[h][t].predict(X)
+                preds[:, h, t] = self.models[h][t].predict(features)
 
         return preds

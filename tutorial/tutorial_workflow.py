@@ -24,9 +24,6 @@ PROJECT = Path(__file__).resolve().parents[1] / "src"
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
-from EpiAI import ForecastTask
-
-
 # ═════════════════════════════════════════════════════════════════
 # 配置（按需修改）
 # ═════════════════════════════════════════════════════════════════
@@ -67,6 +64,8 @@ def train_and_save():
     print("=" * 50)
     print("Step 2: 定义预测任务")
     print("=" * 50)
+    from EpiAI import ForecastTask
+
     task = ForecastTask(
         data=df,
         target="cases",

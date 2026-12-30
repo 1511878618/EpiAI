@@ -1,9 +1,10 @@
 """
 Split x / y tensors along the city dimension.
 """
+
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 import torch
 
@@ -32,12 +33,12 @@ class CitySplitter:
         self,
         x: torch.Tensor,
         y: torch.Tensor,
-        mark: Optional[torch.Tensor],
+        mark: torch.Tensor | None,
         split_mode: SplitMode,
-        train_val_test_cutoff_line: Optional[tuple[int, int]] = None,
-        train_city_indices: Optional[Sequence[int]] = None,
-        val_city_indices: Optional[Sequence[int]] = None,
-        test_city_indices: Optional[Sequence[int]] = None,
+        train_val_test_cutoff_line: tuple[int, int] | None = None,
+        train_city_indices: Sequence[int] | None = None,
+        val_city_indices: Sequence[int] | None = None,
+        test_city_indices: Sequence[int] | None = None,
     ) -> CitySplitData:
         if split_mode == "cutoff":
             return self._split_by_cutoff(
@@ -69,7 +70,7 @@ class CitySplitter:
         self,
         x: torch.Tensor,
         y: torch.Tensor,
-        mark: Optional[torch.Tensor],
+        mark: torch.Tensor | None,
         city_dim: int,
     ) -> int:
         num_cities = x.shape[city_dim]
@@ -85,7 +86,9 @@ class CitySplitter:
 
         if mark is not None:
             if mark.dim() <= city_dim:
-                raise ValueError(f"`mark` does not have city_dim={city_dim}. mark.dim()={mark.dim()}.")
+                raise ValueError(
+                    f"`mark` does not have city_dim={city_dim}. mark.dim()={mark.dim()}."
+                )
             if mark.shape[0] != x.shape[0]:
                 raise ValueError(
                     f"`mark` and `x` are not aligned on time dimension: "
@@ -112,8 +115,8 @@ class CitySplitter:
         self,
         x: torch.Tensor,
         y: torch.Tensor,
-        mark: Optional[torch.Tensor],
-        train_val_test_cutoff_line: Optional[tuple[int, int]],
+        mark: torch.Tensor | None,
+        train_val_test_cutoff_line: tuple[int, int] | None,
     ) -> CitySplitData:
         if train_val_test_cutoff_line is None:
             raise ValueError(
@@ -146,10 +149,10 @@ class CitySplitter:
         self,
         x: torch.Tensor,
         y: torch.Tensor,
-        mark: Optional[torch.Tensor],
-        train_city_indices: Optional[Sequence[int]],
-        val_city_indices: Optional[Sequence[int]],
-        test_city_indices: Optional[Sequence[int]],
+        mark: torch.Tensor | None,
+        train_city_indices: Sequence[int] | None,
+        val_city_indices: Sequence[int] | None,
+        test_city_indices: Sequence[int] | None,
     ) -> CitySplitData:
         if train_city_indices is None or val_city_indices is None or test_city_indices is None:
             raise ValueError(

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Literal
 
+import lightning
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, DataLoader
-import lightning as L
+from torch.utils.data import DataLoader, Dataset
 
+from EpiAI._compat import legacy_keywords
 
 InputFeatureMode = Literal["all", "exclude_targets", "explicit"]
 
@@ -17,13 +18,14 @@ InputFeatureMode = Literal["all", "exclude_targets", "explicit"]
 # 1. 简单 StandardScaler
 # ============================================================
 
+
 class SimpleStandardScaler:
     def __init__(self, eps: float = 1e-8) -> None:
         self.eps = eps
-        self.mean_: Optional[np.ndarray] = None
-        self.std_: Optional[np.ndarray] = None
+        self.mean_: np.ndarray | None = None
+        self.std_: np.ndarray | None = None
 
-    def fit(self, x: np.ndarray) -> "SimpleStandardScaler":
+    def fit(self, x: np.ndarray) -> SimpleStandardScaler:
         self.mean_ = np.nanmean(x, axis=0, keepdims=True)
         self.std_ = np.nanstd(x, axis=0, keepdims=True)
         self.std_ = np.where(self.std_ < self.eps, 1.0, self.std_)
@@ -44,6 +46,7 @@ class SimpleStandardScaler:
 # 2. Dataset：把连续时间序列切成窗口
 # ============================================================
 
+
 class TimeSeriesWindowDataset(Dataset):
     """
     X_seq: (time, input_dim)
@@ -54,9 +57,10 @@ class TimeSeriesWindowDataset(Dataset):
         y_window: (horizon, target_dim)
     """
 
+    @legacy_keywords(X_seq="x_seq")
     def __init__(
         self,
-        X_seq: np.ndarray,
+        x_seq: np.ndarray,
         y_seq: np.ndarray,
         lookback: int,
         horizon: int,
@@ -64,16 +68,16 @@ class TimeSeriesWindowDataset(Dataset):
     ) -> None:
         super().__init__()
 
-        if X_seq.ndim != 2:
-            raise ValueError(f"X_seq must be 2D: (time, input_dim), got {X_seq.shape}")
+        if x_seq.ndim != 2:
+            raise ValueError(f"X_seq must be 2D: (time, input_dim), got {x_seq.shape}")
 
         if y_seq.ndim != 2:
             raise ValueError(f"y_seq must be 2D: (time, target_dim), got {y_seq.shape}")
 
-        if len(X_seq) != len(y_seq):
+        if len(x_seq) != len(y_seq):
             raise ValueError(
                 f"X_seq and y_seq must have same time length, "
-                f"got {len(X_seq)} and {len(y_seq)}."
+                f"got {len(x_seq)} and {len(y_seq)}."
             )
 
         if lookback <= 0:
@@ -85,19 +89,19 @@ class TimeSeriesWindowDataset(Dataset):
         if ahead < 0:
             raise ValueError("ahead must be >= 0")
 
-        self.X_seq = torch.tensor(X_seq, dtype=torch.float32)
+        self.X_seq = torch.tensor(x_seq, dtype=torch.float32)
         self.y_seq = torch.tensor(y_seq, dtype=torch.float32)
 
         self.lookback = lookback
         self.horizon = horizon
         self.ahead = ahead
 
-        self.max_start = len(X_seq) - lookback - ahead - horizon + 1
+        self.max_start = len(x_seq) - lookback - ahead - horizon + 1
 
         if self.max_start <= 0:
             raise ValueError(
                 "Sequence is too short for given lookback, ahead and horizon. "
-                f"Got time length={len(X_seq)}, lookback={lookback}, "
+                f"Got time length={len(x_seq)}, lookback={lookback}, "
                 f"ahead={ahead}, horizon={horizon}."
             )
 
@@ -136,14 +140,16 @@ class TimeSeriesWindowDataset(Dataset):
             xs.append(x)
             ys.append(y)
 
-        X = torch.stack(xs, dim=0)
+        features = torch.stack(xs, dim=0)
         y = torch.stack(ys, dim=0)
 
-        return X, y
+        return features, y
+
 
 # ============================================================
 # 3. 保存构建结果，方便之后查看
 # ============================================================
+
 
 @dataclass
 class ForecastDataBundle:
@@ -158,15 +164,16 @@ class ForecastDataBundle:
     val_time_index: list
     test_time_index: list
 
-    x_scaler: Optional[SimpleStandardScaler]
-    y_scaler: Optional[SimpleStandardScaler]
+    x_scaler: SimpleStandardScaler | None
+    y_scaler: SimpleStandardScaler | None
 
 
 # ============================================================
 # 4. Lightning DataModule
 # ============================================================
 
-class SimpleForecastDataModule(L.LightningDataModule):
+
+class SimpleForecastDataModule(lightning.LightningDataModule):
     """
     简单时间序列预测 DataModule。
 
@@ -185,7 +192,7 @@ class SimpleForecastDataModule(L.LightningDataModule):
         df: pd.DataFrame,
         target_feature_names: list[str],
         input_feature_mode: InputFeatureMode = "explicit",
-        input_feature_names: Optional[list[str]] = None,
+        input_feature_names: list[str] | None = None,
         train_val_test_ratio: tuple[int, int, int] = (6, 2, 2),
         lookback: int = 12,
         horizon: int = 3,
@@ -193,8 +200,8 @@ class SimpleForecastDataModule(L.LightningDataModule):
         normalize_x: bool = True,
         normalize_y: bool = True,
         time_col: str = "Year/Month",
-        city_col: Optional[str] = "City",
-        city: Optional[str] = None,
+        city_col: str | None = "City",
+        city: str | None = None,
         fillna_method: Literal["zero", "ffill", "mean", "drop"] = "zero",
         batch_size: int = 32,
         num_workers: int = 0,
@@ -226,13 +233,13 @@ class SimpleForecastDataModule(L.LightningDataModule):
         self.pin_memory = pin_memory
         self.train_shuffle = train_shuffle
 
-        self.bundle: Optional[ForecastDataBundle] = None
+        self.bundle: ForecastDataBundle | None = None
 
     # --------------------------------------------------------
     # Lightning API
     # --------------------------------------------------------
 
-    def setup(self, stage: Optional[str] = None) -> None:
+    def setup(self, stage: str | None = None) -> None:
         if self.bundle is None:
             self.bundle = self._build_bundle()
 
@@ -275,33 +282,33 @@ class SimpleForecastDataModule(L.LightningDataModule):
 
         input_feature_names = self._resolve_input_feature_names(df)
 
-        X_all = df[input_feature_names].to_numpy(dtype=np.float32)
+        x_all = df[input_feature_names].to_numpy(dtype=np.float32)
         y_all = df[self.target_feature_names].to_numpy(dtype=np.float32)
         time_index = df[self.time_col].tolist()
 
         train_slice, val_slice, test_slice = self._make_time_splits(len(df))
 
-        X_train_raw = X_all[train_slice]
+        x_train_raw = x_all[train_slice]
         y_train_raw = y_all[train_slice]
 
-        X_val_raw = X_all[val_slice]
+        x_val_raw = x_all[val_slice]
         y_val_raw = y_all[val_slice]
 
-        X_test_raw = X_all[test_slice]
+        x_test_raw = x_all[test_slice]
         y_test_raw = y_all[test_slice]
 
         x_scaler = None
         y_scaler = None
 
         if self.normalize_x:
-            x_scaler = SimpleStandardScaler().fit(X_train_raw)
-            X_train = x_scaler.transform(X_train_raw)
-            X_val = x_scaler.transform(X_val_raw)
-            X_test = x_scaler.transform(X_test_raw)
+            x_scaler = SimpleStandardScaler().fit(x_train_raw)
+            x_train = x_scaler.transform(x_train_raw)
+            x_val = x_scaler.transform(x_val_raw)
+            x_test = x_scaler.transform(x_test_raw)
         else:
-            X_train = X_train_raw
-            X_val = X_val_raw
-            X_test = X_test_raw
+            x_train = x_train_raw
+            x_val = x_val_raw
+            x_test = x_test_raw
 
         if self.normalize_y:
             y_scaler = SimpleStandardScaler().fit(y_train_raw)
@@ -314,7 +321,7 @@ class SimpleForecastDataModule(L.LightningDataModule):
             y_test = y_test_raw
 
         train_dataset = TimeSeriesWindowDataset(
-            X_seq=X_train,
+            X_seq=x_train,
             y_seq=y_train,
             lookback=self.lookback,
             horizon=self.horizon,
@@ -322,7 +329,7 @@ class SimpleForecastDataModule(L.LightningDataModule):
         )
 
         val_dataset = TimeSeriesWindowDataset(
-            X_seq=X_val,
+            X_seq=x_val,
             y_seq=y_val,
             lookback=self.lookback,
             horizon=self.horizon,
@@ -330,7 +337,7 @@ class SimpleForecastDataModule(L.LightningDataModule):
         )
 
         test_dataset = TimeSeriesWindowDataset(
-            X_seq=X_test,
+            X_seq=x_test,
             y_seq=y_test,
             lookback=self.lookback,
             horizon=self.horizon,
@@ -341,14 +348,11 @@ class SimpleForecastDataModule(L.LightningDataModule):
             train_dataset=train_dataset,
             val_dataset=val_dataset,
             test_dataset=test_dataset,
-
             input_feature_names=input_feature_names,
             target_feature_names=self.target_feature_names,
-
             train_time_index=time_index[train_slice],
             val_time_index=time_index[val_slice],
             test_time_index=time_index[test_slice],
-
             x_scaler=x_scaler,
             y_scaler=y_scaler,
         )
@@ -380,8 +384,7 @@ class SimpleForecastDataModule(L.LightningDataModule):
         if self.input_feature_mode == "explicit":
             if self.input_feature_names is None:
                 raise ValueError(
-                    "input_feature_names must be provided "
-                    "when input_feature_mode='explicit'."
+                    "input_feature_names must be provided " "when input_feature_mode='explicit'."
                 )
             needed_cols.update(self.input_feature_names)
 
@@ -394,11 +397,7 @@ class SimpleForecastDataModule(L.LightningDataModule):
         return df
 
     def _fill_missing_values(self, df: pd.DataFrame) -> pd.DataFrame:
-        feature_cols = [
-            col
-            for col in df.columns
-            if col not in {self.time_col, self.city_col}
-        ]
+        feature_cols = [col for col in df.columns if col not in {self.time_col, self.city_col}]
 
         if self.fillna_method == "zero":
             df[feature_cols] = df[feature_cols].fillna(0)
@@ -411,12 +410,10 @@ class SimpleForecastDataModule(L.LightningDataModule):
 
         elif self.fillna_method == "drop":
             df = df.dropna(subset=feature_cols).reset_index(drop=True)
-        elif self.fillna_method == None:
-            df =df 
+        elif self.fillna_method is None:
+            df = df
         else:
-            raise ValueError(
-                "fillna_method must be one of: 'zero', 'ffill', 'mean', 'drop'."
-            )
+            raise ValueError("fillna_method must be one of: 'zero', 'ffill', 'mean', 'drop'.")
 
         return df
 
@@ -429,30 +426,20 @@ class SimpleForecastDataModule(L.LightningDataModule):
         if self.input_feature_mode == "explicit":
             if self.input_feature_names is None:
                 raise ValueError(
-                    "input_feature_names must be provided "
-                    "when input_feature_mode='explicit'."
+                    "input_feature_names must be provided " "when input_feature_mode='explicit'."
                 )
             return list(self.input_feature_names)
 
-        all_feature_cols = [
-            col
-            for col in df.columns
-            if col not in non_feature_cols
-        ]
+        all_feature_cols = [col for col in df.columns if col not in non_feature_cols]
 
         if self.input_feature_mode == "all":
             return all_feature_cols
 
         if self.input_feature_mode == "exclude_targets":
-            return [
-                col
-                for col in all_feature_cols
-                if col not in self.target_feature_names
-            ]
+            return [col for col in all_feature_cols if col not in self.target_feature_names]
 
         raise ValueError(
-            "input_feature_mode must be one of: "
-            "'all', 'exclude_targets', 'explicit'."
+            "input_feature_mode must be one of: " "'all', 'exclude_targets', 'explicit'."
         )
 
     def _make_time_splits(
@@ -472,20 +459,16 @@ class SimpleForecastDataModule(L.LightningDataModule):
         min_len = self.lookback + self.ahead + self.horizon
 
         if train_end < min_len:
-            raise ValueError(
-                f"Train split is too short. Need at least {min_len}, got {train_end}."
-            )
+            raise ValueError(f"Train split is too short. Need at least {min_len}, got {train_end}.")
 
         if val_end - train_end < min_len:
             raise ValueError(
-                f"Val split is too short. Need at least {min_len}, "
-                f"got {val_end - train_end}."
+                f"Val split is too short. Need at least {min_len}, " f"got {val_end - train_end}."
             )
 
         if n_time - val_end < min_len:
             raise ValueError(
-                f"Test split is too short. Need at least {min_len}, "
-                f"got {n_time - val_end}."
+                f"Test split is too short. Need at least {min_len}, " f"got {n_time - val_end}."
             )
 
         train_slice = slice(0, train_end)

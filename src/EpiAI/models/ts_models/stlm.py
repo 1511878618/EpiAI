@@ -11,10 +11,12 @@ Pipeline:
 
 Requires ``pmdarima`` and ``statsmodels``.
 """
+
 from __future__ import annotations
 
 import numpy as np
 
+from EpiAI._compat import legacy_keywords
 from EpiAI.models.base import TSMixin
 from EpiAI.models.registry import register
 
@@ -74,7 +76,8 @@ class STLMARIMAForecaster(TSMixin):
         self._arima_model: pm.arima.ARIMA | None = None
         self._y_train: np.ndarray | None = None
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """Fit STLM-ARIMA on training sequence.
 
         Parameters
@@ -89,7 +92,6 @@ class STLMARIMAForecaster(TSMixin):
             raise ValueError(f"y_train must be 1D, got {y_train.shape}")
 
         self._y_train = y_train.copy()
-        n = len(y_train)
 
         # STL decomposition — "periodic" → use a large odd seasonal window
         # to approximate periodic behavior (all years contribute equally)
@@ -111,14 +113,14 @@ class STLMARIMAForecaster(TSMixin):
         seasonally_adjusted = res.trend + res.resid
 
         # Fit ARIMA on seasonally-adjusted series
-        self._seasonal_component = seasonal[-self.seasonal_periods:].copy()
+        self._seasonal_component = seasonal[-self.seasonal_periods :].copy()
 
-        kwargs = dict(
-            seasonal=False,
-            stepwise=True,
-            trace=False,
-            suppress_warnings=True,
-        )
+        kwargs = {
+            "seasonal": False,
+            "stepwise": True,
+            "trace": False,
+            "suppress_warnings": True,
+        }
         kwargs.update(self.auto_arima_kwargs)
 
         self._arima_model = pm.auto_arima(seasonally_adjusted, **kwargs)
@@ -131,7 +133,8 @@ class STLMARIMAForecaster(TSMixin):
 
         # Forecast seasonally-adjusted series
         fcst, conf_int = self._arima_model.predict(
-            n_periods=n, return_conf_int=True,
+            n_periods=n,
+            return_conf_int=True,
         )
         fcst = np.asarray(fcst, dtype=float)
 
@@ -146,7 +149,8 @@ class STLMARIMAForecaster(TSMixin):
             pred = np.clip(pred, 0, None)
         return pred
 
-    def predict_sequence(self, y_test, X_test=None, update_state=True, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, update_state=True, **kwargs):
         """Predict on test sequence.
 
         Parameters
@@ -169,7 +173,8 @@ class STLMARIMAForecaster(TSMixin):
 
         return pred
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs):
         """Forecast future values.
 
         Parameters
@@ -185,6 +190,4 @@ class STLMARIMAForecaster(TSMixin):
         return pred.reshape(-1, 1, 1)
 
     def __repr__(self) -> str:
-        return (
-            f"STLMARIMAForecaster(period={self.seasonal_periods})"
-        )
+        return f"STLMARIMAForecaster(period={self.seasonal_periods})"

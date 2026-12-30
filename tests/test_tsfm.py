@@ -1,4 +1,5 @@
 """TSFM contracts; test doubles never replace real integration checks."""
+
 import sys
 from types import SimpleNamespace
 
@@ -9,8 +10,15 @@ from EpiAI.models import get, list_models
 from EpiAI.trainer import EpiAITrainer
 
 NAMES = [
-    "timesfm_200m", "moirai_14m", "moirai_91m", "moirai_314m",
-    "chronos_21m", "chronos_48m", "chronos_205m", "timemoe_50m", "timemoe_200m",
+    "timesfm_200m",
+    "moirai_14m",
+    "moirai_91m",
+    "moirai_314m",
+    "chronos_21m",
+    "chronos_48m",
+    "chronos_205m",
+    "timemoe_50m",
+    "timemoe_200m",
 ]
 
 
@@ -43,15 +51,20 @@ def test_download_revision_and_local_path(monkeypatch, tmp_path):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     (snapshot / "weights.bin").write_bytes(b"real test bytes")
+
     def download(**kwargs):
         calls.append(kwargs)
         return str(snapshot)
+
     class Api:
         def model_info(self, *args, **kwargs):
-            return SimpleNamespace(sha="resolved-sha", siblings=[
-                SimpleNamespace(rfilename="weights.bin", size=15)])
-    monkeypatch.setitem(sys.modules, "huggingface_hub",
-                        SimpleNamespace(snapshot_download=download, HfApi=Api))
+            return SimpleNamespace(
+                sha="resolved-sha", siblings=[SimpleNamespace(rfilename="weights.bin", size=15)]
+            )
+
+    monkeypatch.setitem(
+        sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download, HfApi=Api)
+    )
     model = get("chronos_48m")(revision="fixed-sha", cache_dir=tmp_path / "cache")
     destination = tmp_path / "weights"
     assert model.download(local_dir=destination) == destination
@@ -66,6 +79,7 @@ def test_download_revision_and_local_path(monkeypatch, tmp_path):
         model.download(local_dir=destination)
     # A partial new snapshot must not be filled by stale same-size files.
     import json
+
     marker = destination / ".epiai-checkpoint.json"
     old = json.loads(marker.read_text())
     old["commit"] = "old-sha"
@@ -97,11 +111,14 @@ def test_bad_inputs_fail_before_load(name):
 
 def test_adapter_batching_and_context(monkeypatch):
     from EpiAI.models.tsfm import TSFMAdapter
+
     calls = []
+
     class Backend:
         def predict(self, y, horizon, past, future):
             calls.append(y.copy())
             return np.repeat(y[:, -1:, :], horizon, axis=1)
+
     monkeypatch.setattr(TSFMAdapter, "_load_backend", lambda self: Backend())
     model = get("chronos_21m")(context_length=4, batch_size=2)
     x = np.arange(30).reshape(3, 10, 1)
@@ -114,16 +131,22 @@ def test_adapter_batching_and_context(monkeypatch):
 
 def test_covariate_alignment(monkeypatch):
     from EpiAI.models.tsfm import TSFMAdapter
+
     calls = []
+
     class Backend:
         def predict(self, y, horizon, past, future):
             calls.append((y, past, future))
             return np.zeros((len(y), horizon, y.shape[-1]))
+
     monkeypatch.setattr(TSFMAdapter, "_load_backend", lambda self: Backend())
     model = get("moirai_14m")(context_length=4)
-    model.predict(np.ones((10, 2)), horizon=3,
-                  past_covariates=np.arange(20).reshape(10, 2),
-                  future_covariates=np.ones((13, 1)))
+    model.predict(
+        np.ones((10, 2)),
+        horizon=3,
+        past_covariates=np.arange(20).reshape(10, 2),
+        future_covariates=np.ones((13, 1)),
+    )
     y, past, future = calls[0]
     assert y.shape == (1, 4, 2)
     assert past.shape == (1, 4, 2)

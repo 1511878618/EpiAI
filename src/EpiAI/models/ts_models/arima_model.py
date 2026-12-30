@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+
+from EpiAI._compat import legacy_keywords, legacy_methods
+
 try:
     import pmdarima as pm
 except ImportError:
@@ -12,6 +15,7 @@ from EpiAI.models.registry import register
 
 
 @register("ARIMA")
+@legacy_methods(_prepare_X="_prepare_x")
 class AutoARIMAXRollingForecaster(TSMixin):
     # ── Capability declarations ──────────────────────────────────
     target_dim_supported = 1
@@ -67,7 +71,7 @@ class AutoARIMAXRollingForecaster(TSMixin):
         seasonal: bool = True,
         m: int = 12,
         season_length: int | None = None,
-        rolling_window_size: int | str | None = 'all',
+        rolling_window_size: int | str | None = "all",
         horizon: int = 1,
         clip_negative: bool = True,
         auto_arima_kwargs: dict | None = None,
@@ -118,22 +122,23 @@ class AutoARIMAXRollingForecaster(TSMixin):
 
         return y
 
-    def _prepare_X(self, X, T: int) -> np.ndarray | None:
-        if X is None:
+    @legacy_keywords(X="features", T="steps")
+    def _prepare_x(self, features, steps: int) -> np.ndarray | None:
+        if features is None:
             return None
 
-        X = self._to_numpy(X).astype(float)
+        features = self._to_numpy(features).astype(float)
 
-        if X.ndim != 2:
-            raise ValueError(f"X must have shape (T, n_features), got {X.shape}")
+        if features.ndim != 2:
+            raise ValueError(f"X must have shape (T, n_features), got {features.shape}")
 
-        if X.shape[0] != T:
-            raise ValueError(f"X and y length mismatch: X={X.shape[0]}, y={T}")
+        if features.shape[0] != steps:
+            raise ValueError(f"X and y length mismatch: X={features.shape[0]}, y={steps}")
 
-        if X.shape[1] == 0 or not np.isfinite(X).all():
+        if features.shape[1] == 0 or not np.isfinite(features).all():
             raise ValueError("X must have at least one column and contain only finite values.")
 
-        return X
+        return features
 
     def _check_is_fitted(self):
         if self.best_order_ is None or self.y_history_ is None:
@@ -179,26 +184,28 @@ class AutoARIMAXRollingForecaster(TSMixin):
 
         raise ValueError("rolling_window_size must be None, int, or 'all'.")
 
-    def _fit_fixed_order_model(self, y_window, X_window=None):
+    @legacy_keywords(X_window="x_window")
+    def _fit_fixed_order_model(self, y_window, x_window=None):
         model = pm.ARIMA(
             order=self.best_order_,
             seasonal_order=self.best_seasonal_order_,
             suppress_warnings=True,
         )
-        model.fit(y_window, X=X_window)
+        model.fit(y_window, X=x_window)
         return model
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """
         Select ARIMA/SARIMAX order on training data and save training history.
         """
         if pm is None:
             raise ImportError("ARIMA requires pmdarima. Install with: pip install pmdarima")
         y_train = self._prepare_y(y_train)
-        X_train = self._prepare_X(X_train, len(y_train))
+        x_train = self._prepare_X(x_train, len(y_train))
 
         self.train_size_ = len(y_train)
-        self.n_features_ = None if X_train is None else X_train.shape[1]
+        self.n_features_ = None if x_train is None else x_train.shape[1]
 
         kwargs = {
             "seasonal": self.seasonal,
@@ -212,7 +219,7 @@ class AutoARIMAXRollingForecaster(TSMixin):
 
         self.search_model_ = pm.auto_arima(
             y_train,
-            X=X_train,
+            X=x_train,
             **kwargs,
         )
 
@@ -220,7 +227,7 @@ class AutoARIMAXRollingForecaster(TSMixin):
         self.best_seasonal_order_ = self.search_model_.seasonal_order
 
         self.y_history_ = y_train.copy()
-        self.X_history_ = None if X_train is None else X_train.copy()
+        self.X_history_ = None if x_train is None else x_train.copy()
 
         if self.verbose:
             print("Best order:", self.best_order_)
@@ -228,7 +235,8 @@ class AutoARIMAXRollingForecaster(TSMixin):
 
         return self
 
-    def predict(self, y_test, X_test=None, return_df: bool = True):
+    @legacy_keywords(X_test="x_test")
+    def predict(self, y_test, x_test=None, return_df: bool = True):
         """
         Rolling-origin prediction on test data without updating internal history.
 
@@ -239,57 +247,57 @@ class AutoARIMAXRollingForecaster(TSMixin):
         self._check_is_fitted()
 
         y_test = self._prepare_y(y_test)
-        X_test = self._prepare_X(X_test, len(y_test))
+        x_test = self._prepare_X(x_test, len(y_test))
 
-        if self.X_history_ is not None and X_test is None:
+        if self.X_history_ is not None and x_test is None:
             raise ValueError("Model was fitted with X_train, so X_test must be provided.")
 
-        if self.X_history_ is None and X_test is not None:
+        if self.X_history_ is None and x_test is not None:
             raise ValueError("Model was fitted without X_train, so X_test should be None.")
 
-        if X_test is not None and X_test.shape[1] != self.n_features_:
+        if x_test is not None and x_test.shape[1] != self.n_features_:
             raise ValueError(
-                f"X_test feature mismatch: expected {self.n_features_}, got {X_test.shape[1]}"
+                f"X_test feature mismatch: expected {self.n_features_}, got {x_test.shape[1]}"
             )
 
         y_all = np.concatenate([self.y_history_, y_test])
-        X_all = None
+        x_all = None
         if self.X_history_ is not None:
-            X_all = np.vstack([self.X_history_, X_test])
+            x_all = np.vstack([self.X_history_, x_test])
 
-        T_train = len(self.y_history_)
-        T_all = len(y_all)
+        t_train = len(self.y_history_)
+        t_all = len(y_all)
 
         preds = np.full(len(y_test), np.nan, dtype=float)
 
-        origin = T_train
+        origin = t_train
 
-        while origin < T_all:
-            pred_end = min(origin + self.horizon, T_all)
+        while origin < t_all:
+            pred_end = min(origin + self.horizon, t_all)
 
             window_start = self._resolve_window_start(origin)
 
             y_window = y_all[window_start:origin]
-            X_window = None if X_all is None else X_all[window_start:origin]
-            X_future = None if X_all is None else X_all[origin:pred_end]
+            x_window = None if x_all is None else x_all[window_start:origin]
+            x_future = None if x_all is None else x_all[origin:pred_end]
 
             try:
-                model = self._fit_fixed_order_model(y_window, X_window)
+                model = self._fit_fixed_order_model(y_window, x_window)
                 pred = model.predict(
                     n_periods=pred_end - origin,
-                    X=X_future,
+                    X=x_future,
                 )
                 pred = self._clip(pred)
 
-                local_start = origin - T_train
-                local_end = pred_end - T_train
+                local_start = origin - t_train
+                local_end = pred_end - t_train
                 preds[local_start:local_end] = pred
 
             except Exception as e:
                 if self.verbose:
                     print(f"[rolling prediction error] origin={origin}: {e}")
 
-            origin += self.horizon   # ← 唯一改动：rolling_step → horizon
+            origin += self.horizon  # ← 唯一改动：rolling_step → horizon
 
         self.last_predictions_ = preds
         self.last_metrics_ = self._metrics(y_test, preds)
@@ -306,26 +314,29 @@ class AutoARIMAXRollingForecaster(TSMixin):
             }
         )
 
-    def predict_sequence(self, y_test, X_test=None, update_state: bool = True,
-                         return_df: bool = True, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(
+        self, y_test, x_test=None, update_state: bool = True, return_df: bool = True, **kwargs
+    ):
         """
         Rolling-origin prediction, optionally appending observed y_test/X_test.
         """
-        pred = self.predict(y_test, X_test, return_df=return_df)
+        pred = self.predict(y_test, x_test, return_df=return_df)
         if not update_state:
             return pred
 
         y_test_np = self._prepare_y(y_test)
-        X_test_np = self._prepare_X(X_test, len(y_test_np))
+        x_test_np = self._prepare_X(x_test, len(y_test_np))
 
         self.y_history_ = np.concatenate([self.y_history_, y_test_np])
 
         if self.X_history_ is not None:
-            self.X_history_ = np.vstack([self.X_history_, X_test_np])
+            self.X_history_ = np.vstack([self.X_history_, x_test_np])
 
         return pred
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs):
         """
         Forecast truly unknown future values.
 
@@ -336,21 +347,21 @@ class AutoARIMAXRollingForecaster(TSMixin):
         if n_periods <= 0:
             raise ValueError("n_periods must be positive.")
 
-        X_future = self._prepare_X(X_future, n_periods)
+        x_future = self._prepare_X(x_future, n_periods)
 
-        if self.X_history_ is not None and X_future is None:
+        if self.X_history_ is not None and x_future is None:
             raise ValueError("Model was fitted with X, so X_future must be provided.")
 
-        if self.X_history_ is None and X_future is not None:
+        if self.X_history_ is None and x_future is not None:
             raise ValueError("Model was fitted without X, so X_future should be None.")
-        if X_future is not None and X_future.shape[1] != self.n_features_:
+        if x_future is not None and x_future.shape[1] != self.n_features_:
             raise ValueError(
-                f"X_future feature mismatch: expected {self.n_features_}, got {X_future.shape[1]}"
+                f"X_future feature mismatch: expected {self.n_features_}, got {x_future.shape[1]}"
             )
 
         model = self._fit_fixed_order_model(self.y_history_, self.X_history_)
 
-        pred = model.predict(n_periods=n_periods, X=X_future)
+        pred = model.predict(n_periods=n_periods, X=x_future)
 
         return self._clip(pred)
 

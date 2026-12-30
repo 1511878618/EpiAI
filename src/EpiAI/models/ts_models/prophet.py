@@ -11,11 +11,13 @@ Or in conda::
 
     conda install -c conda-forge prophet
 """
+
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
+from EpiAI._compat import legacy_keywords
 from EpiAI.models.base import TSMixin
 from EpiAI.models.registry import register
 
@@ -72,9 +74,7 @@ class ProphetForecaster(TSMixin):
         **prophet_kwargs,
     ) -> None:
         if Prophet is None:
-            raise ImportError(
-                "Prophet is required. Install with: pip install prophet"
-            )
+            raise ImportError("Prophet is required. Install with: pip install prophet")
 
         self.growth = growth
         self.seasonality_mode = seasonality_mode
@@ -92,13 +92,14 @@ class ProphetForecaster(TSMixin):
         self.n_features_ = 0
 
     @staticmethod
-    def _covariates(X, n_rows, name, expected=None):
+    @legacy_keywords(X="features")
+    def _covariates(features, n_rows, name, expected=None):
         """Preserve column order, ignoring any external DataFrame row index."""
-        if X is None:
+        if features is None:
             if expected:
                 raise ValueError(f"{name} must be provided for a model fitted with X_train.")
             return pd.DataFrame(index=range(n_rows))
-        values = np.asarray(X, dtype=float)
+        values = np.asarray(features, dtype=float)
         if values.ndim != 2 or values.shape[0] != n_rows or not values.shape[1]:
             raise ValueError(f"{name} must have shape ({n_rows}, n_features), got {values.shape}")
         if expected is not None and values.shape[1] != expected:
@@ -109,7 +110,8 @@ class ProphetForecaster(TSMixin):
         names = [f"epiai_x{i}" for i in range(values.shape[1])]
         return pd.DataFrame(values, columns=names)
 
-    def fit_sequence(self, y_train, X_train=None, dates=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, dates=None, **kwargs):
         """Fit Prophet on training sequence.
 
         Parameters
@@ -131,7 +133,7 @@ class ProphetForecaster(TSMixin):
             raise ValueError("Prophet supports one target, of shape (n,) or (n, 1).")
 
         n = len(y_train)
-        regressors = self._covariates(X_train, n, "X_train")
+        regressors = self._covariates(x_train, n, "X_train")
         if dates is not None and len(dates) != n:
             raise ValueError("Training dates must match the length of y_train.")
         if n > 0 and np.nanmax(y_train) == np.nanmin(y_train):
@@ -142,6 +144,7 @@ class ProphetForecaster(TSMixin):
             ds = pd.DatetimeIndex(pd.to_datetime(dates))
         else:
             from pandas.tseries.offsets import MonthBegin
+
             today_norm = pd.Timestamp.today().normalize()
             last_ms = today_norm + MonthBegin(-1)
             _dates = [last_ms + MonthBegin(-i) for i in range(n)]
@@ -169,16 +172,19 @@ class ProphetForecaster(TSMixin):
         self._last_ds = ds[-1]
         return self
 
-    def _make_future(self, n_periods: int, X=None, *, dates=None, name="X_future"):
+    @legacy_keywords(X="features")
+    def _make_future(self, n_periods: int, features=None, *, dates=None, name="X_future"):
         """Align each regressor row with the exact requested timestamp."""
         if self._model is None or self._last_ds is None:
             raise RuntimeError("Model not fitted yet.")
         if n_periods <= 0:
             raise ValueError("n_periods must be positive.")
-        regressors = self._covariates(X, n_periods, name, getattr(self, "n_features_", 0))
+        regressors = self._covariates(features, n_periods, name, getattr(self, "n_features_", 0))
         if dates is None:
             future = self._model.make_future_dataframe(
-                periods=n_periods, freq="MS", include_history=False,
+                periods=n_periods,
+                freq="MS",
+                include_history=False,
             )
         else:
             ds = pd.DatetimeIndex(pd.to_datetime(dates))
@@ -187,7 +193,8 @@ class ProphetForecaster(TSMixin):
             future = pd.DataFrame({"ds": ds})
         return pd.concat([future.reset_index(drop=True), regressors], axis=1)
 
-    def predict_sequence(self, y_test, X_test=None, update_state=True, dates=None, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, update_state=True, dates=None, **kwargs):
         """Predict on test sequence.
 
         Parameters
@@ -205,7 +212,7 @@ class ProphetForecaster(TSMixin):
         -------
         np.ndarray, shape (n_test,)
         """
-        future = self._make_future(len(y_test), X_test, dates=dates, name="X_test")
+        future = self._make_future(len(y_test), x_test, dates=dates, name="X_test")
         pred = self._model.predict(future)["yhat"].to_numpy()
         if self.clip_negative:
             pred = np.clip(pred, 0, None)
@@ -216,12 +223,15 @@ class ProphetForecaster(TSMixin):
                 history = self._model.history[["ds", "y"]]
             observed = future.assign(y=np.asarray(y_test, dtype=float).reshape(-1))
             combined = pd.concat([history, observed], ignore_index=True)
-            X = combined.drop(columns=["ds", "y"])
-            self.fit_sequence(combined["y"], None if X.empty else X, dates=combined["ds"])
+            features = combined.drop(columns=["ds", "y"])
+            self.fit_sequence(
+                combined["y"], None if features.empty else features, dates=combined["ds"]
+            )
 
         return pred
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs):
         """Forecast future values.
 
         Parameters
@@ -235,7 +245,7 @@ class ProphetForecaster(TSMixin):
         -------
         np.ndarray, shape (n_periods, 1, 1)
         """
-        future = self._make_future(n_periods, X_future)
+        future = self._make_future(n_periods, x_future)
         fcst = self._model.predict(future)
         pred = fcst["yhat"].values
         if self.clip_negative:
@@ -243,7 +253,4 @@ class ProphetForecaster(TSMixin):
         return pred.reshape(-1, 1, 1)
 
     def __repr__(self) -> str:
-        return (
-            f"ProphetForecaster(growth={self.growth}, "
-            f"seasonality={self.seasonality_mode})"
-        )
+        return f"ProphetForecaster(growth={self.growth}, " f"seasonality={self.seasonality_mode})"

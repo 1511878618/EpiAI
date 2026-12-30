@@ -5,6 +5,7 @@ these module variables before constructing models. No directories are created
 at import time. DOWNLOAD_DIR is the staging/cache root; WEIGHTS_DIR contains
 one complete, directly loadable directory per registered model.
 """
+
 import os
 from pathlib import Path
 

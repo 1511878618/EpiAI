@@ -1,8 +1,10 @@
 """DLinear output contracts including the 0.7.0 state layout."""
+
 import pytest
 
-torch = pytest.importorskip("torch")
 from EpiAI.models import get
+
+torch = pytest.importorskip("torch")
 
 
 def test_dlinear_single_target_matches_legacy_weights():
@@ -10,7 +12,7 @@ def test_dlinear_single_target_matches_legacy_weights():
     assert set(model.state_dict()) == {"linear.weight", "linear.bias"}
     x = torch.randn(5, 12, 3)
     a, b = model.decomposition(x)
-    reference = (model.linear(a.flatten(1)) + model.linear(b.flatten(1)))
+    reference = model.linear(a.flatten(1)) + model.linear(b.flatten(1))
     reference = reference.reshape(5, 3, 3).mean(dim=2, keepdim=True)
     torch.testing.assert_close(model(x), reference, rtol=0, atol=0)
 

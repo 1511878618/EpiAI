@@ -4,44 +4,11 @@ Transformer
 
 from __future__ import annotations
 
-
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:
-    torch = None
-    class _MockModule:
-        class Module:
-            pass
-        class Linear:
-            pass
-        class Dropout:
-            pass
-        class ModuleList:
-            pass
-        class Identity:
-            pass
-        ReLU = Gelu = Sigmoid = Softplus = Tanh = Identity
-        BatchNorm1d = LayerNorm = Identity
-        Sequential = Identity
-        class Parameter:
-            pass
-        class init:
-            @staticmethod
-            def xavier_uniform_(x): return x
-            kaiming_uniform_ = zeros_ = ones_ = normal_ = xavier_uniform_
-        class functional:
-            @staticmethod
-            def relu(x): return x
-        functional.relu = staticmethod(lambda x: x)
-    nn = _MockModule
-    class _MockF:
-        @staticmethod
-        def relu(x): return x
-    F = _MockF
 from EpiAI.models.base import TorchMixin
 from EpiAI.models.registry import register
+
+from ._optional import nn, torch
+
 
 @register("Transformer")
 class TransformerForecaster(nn.Module, TorchMixin):
@@ -82,9 +49,7 @@ class TransformerForecaster(nn.Module, TorchMixin):
         self.input_proj = nn.Linear(input_dim, d_model)
 
         # ===== 位置编码（可学习）=====
-        self.pos_embedding = nn.Parameter(
-            torch.randn(1, lookback, d_model)
-        )
+        self.pos_embedding = nn.Parameter(torch.randn(1, lookback, d_model))
 
         # ===== Transformer Encoder =====
         encoder_layer = nn.TransformerEncoderLayer(
@@ -92,7 +57,7 @@ class TransformerForecaster(nn.Module, TorchMixin):
             nhead=nhead,
             dim_feedforward=dim_feedforward,
             dropout=dropout,
-            batch_first=True,   # (B, T, D)
+            batch_first=True,  # (B, T, D)
             activation="gelu",
         )
 
@@ -113,17 +78,17 @@ class TransformerForecaster(nn.Module, TorchMixin):
         bsz = x.shape[0]
 
         # ===== 输入 embedding =====
-        x = self.input_proj(x)                 # (B, T, d_model)
-        x = x + self.pos_embedding[:, :x.size(1), :]
+        x = self.input_proj(x)  # (B, T, d_model)
+        x = x + self.pos_embedding[:, : x.size(1), :]
 
         # ===== Transformer Encoder =====
-        x = self.encoder(x)                   # (B, T, d_model)
+        x = self.encoder(x)  # (B, T, d_model)
 
         # ===== 取最后时间步 =====
-        x = x[:, -1, :]                       # (B, d_model)
+        x = x[:, -1, :]  # (B, d_model)
 
         # ===== 映射到未来 =====
-        y = self.fc(x)                        # (B, horizon * target_dim)
+        y = self.fc(x)  # (B, horizon * target_dim)
         y = y.reshape(bsz, self.horizon, self.target_dim)
 
         return y
@@ -139,5 +104,3 @@ class TransformerForecaster(nn.Module, TorchMixin):
         for layer in self.children():
             if hasattr(layer, "reset_parameters"):
                 layer.reset_parameters()
-
-

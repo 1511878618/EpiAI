@@ -1,9 +1,8 @@
 """
 Utilities to inspect the raw dataset before building forecasting tasks.
 """
-from __future__ import annotations
 
-from typing import Optional
+from __future__ import annotations
 
 import torch
 
@@ -24,7 +23,7 @@ class DatasetInspector:
     def from_path(
         cls,
         data_path: str = "data/虫媒数据/Align_data_tensor_with_name.pt",
-    ) -> "DatasetInspector":
+    ) -> DatasetInspector:
         return cls(load_disease_tensor(data_path))
 
     @property
@@ -86,7 +85,7 @@ class DatasetInspector:
         self,
         target_feature_names: list[str],
         input_feature_mode: InputFeatureMode = "all",
-        input_feature_names: Optional[list[str]] = None,
+        input_feature_names: list[str] | None = None,
     ) -> None:
         feature_names = list(self.coords.get("feature", []))
 
@@ -103,7 +102,9 @@ class DatasetInspector:
             input_indices = [i for i in range(len(feature_names)) if i not in target_set]
         elif input_feature_mode == "explicit":
             if input_feature_names is None:
-                raise ValueError("`input_feature_names` must be provided when input_feature_mode='explicit'.")
+                raise ValueError(
+                    "`input_feature_names` must be provided when input_feature_mode='explicit'."
+                )
             missing_inputs = [f for f in input_feature_names if f not in feature_names]
             if missing_inputs:
                 raise ValueError(f"Input features not found: {missing_inputs}")
@@ -115,7 +116,7 @@ class DatasetInspector:
 
         print("========== Task Definition Preview ==========")
         print(f"Target features ({len(target_feature_names)}):")
-        for i, name in zip(target_indices, target_feature_names):
+        for i, name in zip(target_indices, target_feature_names, strict=False):
             print(f"  [{i}] {name}")
 
         print(f"Input feature mode: {input_feature_mode}")

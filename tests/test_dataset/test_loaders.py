@@ -1,35 +1,30 @@
 """Phase 2 validation: DataLoaders."""
-import sys, os
-src = os.path.join(os.path.dirname(__file__), "..", "src")
-sys.path.insert(0, src)
 
-# Bypass __init__.py to avoid torch import
-init_py = os.path.join(src, "EpiAI", "dataset", "__init__.py")
-bak = init_py + ".bak"
-if os.path.exists(init_py):
-    os.rename(init_py, bak)
+import os
+import sys
 
-try:
-    from EpiAI.dataset.container import TimeSeriesData
-    from EpiAI.dataset.loaders import CsvLoader, FeatherLoader, load_data
-finally:
-    if os.path.exists(bak):
-        os.rename(bak, init_py)
+# Also support running this file directly from a source checkout.
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
+
+import tempfile
 
 import numpy as np
 import pandas as pd
-import tempfile
+
+from EpiAI.dataset.container import TimeSeriesData
+from EpiAI.dataset.loaders import CsvLoader, FeatherLoader, load_data
 
 # ── Test 1: CsvLoader with single entity ────────────────────────────
 with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, encoding="utf-8") as f:
     f.write("time,dengue,flu,temp\n")
     for t in range(12):
-        f.write(f"2023-{t+1:02d}-01,{np.random.randint(0,100)},{np.random.randint(0,500)},{np.random.randn():.4f}\n")
+        f.write(
+            f"2023-{t+1:02d}-01,{np.random.randint(0,100)},{np.random.randint(0,500)},{np.random.randn():.4f}\n"
+        )
     csv_path = f.name
 
 try:
-    loader = CsvLoader(time_col="time", target_cols="dengue",
-                       feature_cols=["temp", "flu"])
+    loader = CsvLoader(time_col="time", target_cols="dengue", feature_cols=["temp", "flu"])
     data = loader.load(csv_path)
     assert isinstance(data, TimeSeriesData)
     assert data.n_entities == 1
@@ -45,12 +40,15 @@ with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, encoding
     f.write("time,city,dengue,temp\n")
     for city in ["北京", "上海"]:
         for t in range(6):
-            f.write(f"2023-{t+1:02d}-01,{city},{np.random.randint(0,100)},{np.random.randn():.4f}\n")
+            f.write(
+                f"2023-{t+1:02d}-01,{city},{np.random.randint(0,100)},{np.random.randn():.4f}\n"
+            )
     csv_path2 = f.name
 
 try:
-    loader2 = CsvLoader(time_col="time", target_cols="dengue",
-                        feature_cols=["temp"], entity_col="city")
+    loader2 = CsvLoader(
+        time_col="time", target_cols="dengue", feature_cols=["temp"], entity_col="city"
+    )
     data2 = loader2.load(csv_path2)
     assert data2.n_entities == 2
     assert data2.entity_values == ["上海", "北京"]
@@ -64,11 +62,13 @@ feather_path = os.path.join(os.path.dirname(__file__), "..", "Dengue.feather")
 has_pyarrow = False
 try:
     import pyarrow
-    has_pyarrow = True
+
+    has_pyarrow = pyarrow is not None
 except ImportError:
     print("  (pyarrow not installed, skipping feather test)")
 
 if has_pyarrow and os.path.exists(feather_path):
+    assert callable(FeatherLoader)
     # Probe structure
     probe = pd.read_feather(feather_path)
     print(f"  Feather columns: {list(probe.columns)}")
@@ -93,7 +93,7 @@ finally:
 # ── Test 5: file not found ──────────────────────────────────────────
 try:
     CsvLoader(time_col="x", target_cols="y", feature_cols=["z"]).load("nonexistent.csv")
-    assert False, "Should have raised"
+    raise AssertionError("Should have raised")
 except FileNotFoundError:
     print("✓ CsvLoader raises on missing file: OK")
 
@@ -104,7 +104,7 @@ with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, encoding
 try:
     try:
         CsvLoader(time_col="time", target_cols="y", feature_cols=["z"]).load(miss_path)
-        assert False, "Should have raised"
+        raise AssertionError("Should have raised")
     except ValueError as e:
         assert "not found" in str(e)
         print("✓ CsvLoader raises on missing columns: OK")

@@ -22,25 +22,32 @@ Usage::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 import numpy as np
 import pandas as pd
+
+from EpiAI._compat import legacy_methods
 
 from .base import Compose, SplitStrategy, Transform
 from .container import SplitResult, TimeSeriesData
 from .loaders import DataLoader, _loader_for
 from .transforms import (
-    BoxCoxTransform, FeatureLag, Log1pTransform, RobustScaler,
-    SlidingWindow, StandardScaler, WindowArrays,
+    BoxCoxTransform,
+    FeatureLag,
+    Log1pTransform,
+    RobustScaler,
+    SlidingWindow,
+    StandardScaler,
+    WindowArrays,
 )
-
 
 # ============================================================================
 # PipelineBundle — the output of ForecastPipeline.run()
 # ============================================================================
 
+
 @dataclass
+@legacy_methods(get_X_series="get_x_series", get_X_series_inverse="get_x_series_inverse")
 class PipelineBundle:
     """Everything produced by a full pipeline run.
 
@@ -97,20 +104,20 @@ class PipelineBundle:
     train_y: np.ndarray
     val_x: np.ndarray
     val_y: np.ndarray
-    test_x: Optional[np.ndarray] = None
-    test_y: Optional[np.ndarray] = None
+    test_x: np.ndarray | None = None
+    test_y: np.ndarray | None = None
 
-    feature_names: List[str] = field(default_factory=list)
-    target_names: List[str] = field(default_factory=list)
+    feature_names: list[str] = field(default_factory=list)
+    target_names: list[str] = field(default_factory=list)
 
-    transforms: Optional[Compose] = None
+    transforms: Compose | None = None
 
-    freq: Optional[str] = None
+    freq: str | None = None
     """Pandas frequency string (e.g. ``\"MS\"``, ``\"D\"``)."""
 
-    train_df: Optional[pd.DataFrame] = None
-    val_df: Optional[pd.DataFrame] = None
-    test_df: Optional[pd.DataFrame] = None
+    train_df: pd.DataFrame | None = None
+    val_df: pd.DataFrame | None = None
+    test_df: pd.DataFrame | None = None
 
     train_index: pd.DataFrame = field(default_factory=pd.DataFrame)
     val_index: pd.DataFrame = field(default_factory=pd.DataFrame)
@@ -119,7 +126,7 @@ class PipelineBundle:
     stride: int = 1
 
     @property
-    def entity_col(self) -> Optional[str]:
+    def entity_col(self) -> str | None:
         return self.data.entity_col
 
     @property
@@ -141,15 +148,26 @@ class PipelineBundle:
         if "first_target_time" not in self.train_index:
             raise ValueError("Evaluation requires a pipeline with SlidingWindow.")
         if coverage == "full" and getattr(self, f"{split}_x") is not None:
-            return (getattr(self, f"{split}_x"), getattr(self, f"{split}_y"),
-                    getattr(self, f"{split}_index"))
+            return (
+                getattr(self, f"{split}_x"),
+                getattr(self, f"{split}_y"),
+                getattr(self, f"{split}_index"),
+            )
         window = SlidingWindow(
-            lookback=self.lookback, horizon=1 if coverage == "first_step" else self.horizon,
-            ahead=self.ahead, stride=self.stride,
+            lookback=self.lookback,
+            horizon=1 if coverage == "first_step" else self.horizon,
+            ahead=self.ahead,
+            stride=self.stride,
         )
         result = _window_split(
-            window, self.data, self.feature_names, split,
-            self.train_df, self.val_df, self.test_df, in_frame_order=True,
+            window,
+            self.data,
+            self.feature_names,
+            split,
+            self.train_df,
+            self.val_df,
+            self.test_df,
+            in_frame_order=True,
         )
         return result.x, result.y, result.index
 
@@ -184,14 +202,14 @@ class PipelineBundle:
             y[:, i] = inv_df[tn].values
         return y
 
-    def get_X_series(self, split: str = "train") -> np.ndarray:
+    def get_x_series(self, split: str = "train") -> np.ndarray:
         """Return the transformed raw feature series ``(T, n_features)``."""
         df = getattr(self, f"{split}_df")
         if df is None:
             raise ValueError(f"No {split}_df available; pipeline may not have saved it.")
         return df[self.feature_names].values.astype(np.float32)
 
-    def get_X_series_inverse(self, split: str = "train") -> np.ndarray:
+    def get_x_series_inverse(self, split: str = "train") -> np.ndarray:
         """Return the inverse-transformed raw feature series ``(T, n_features)``."""
         x = self.get_X_series(split).copy()
         if self.transforms is None:
@@ -242,6 +260,7 @@ class PipelineBundle:
 # ForecastPipeline
 # ============================================================================
 
+
 class ForecastPipeline:
     """End-to-end data pipeline: load → split → transform → window.
 
@@ -263,8 +282,8 @@ class ForecastPipeline:
         self,
         loader: DataLoader,
         split: SplitStrategy,
-        transforms: Optional[Transform] = None,
-        window: Optional[SlidingWindow] = None,
+        transforms: Transform | None = None,
+        window: SlidingWindow | None = None,
     ) -> None:
         self.loader = loader
         self.split_strategy = split
@@ -293,8 +312,9 @@ class ForecastPipeline:
         # ---- 2. Fit transforms on train, apply to all ----
         if self.transforms is not None:
             has_lags = _configure_transforms(self.transforms, data.entity_col)
-            self.transforms.fit(train_df, target_cols=data.target_cols,
-                                feature_cols=data.feature_cols)
+            self.transforms.fit(
+                train_df, target_cols=data.target_cols, feature_cols=data.feature_cols
+            )
 
             def transform(frame, history=()):
                 if frame is None:
@@ -339,8 +359,9 @@ class ForecastPipeline:
             )
 
         def make_windows(name):
-            return _window_split(self.window, data, resolved_feature_cols, name,
-                                 train_df, val_df, test_df)
+            return _window_split(
+                self.window, data, resolved_feature_cols, name, train_df, val_df, test_df
+            )
 
         train_w = make_windows("train")
         val_w = make_windows("val")
@@ -378,7 +399,7 @@ class ForecastPipeline:
         time_col: str,
         target_cols,
         feature_cols,
-        entity_col: Optional[str] = None,
+        entity_col: str | None = None,
         lookback: int = 12,
         horizon: int = 3,
         train_ratio: float = 0.7,
@@ -387,7 +408,7 @@ class ForecastPipeline:
         *,
         ahead: int = 0,
         stride: int = 1,
-        freq: Optional[str] = None,
+        freq: str | None = None,
     ) -> PipelineBundle:
         """Quick-start pipeline with sensible defaults.
 
@@ -438,7 +459,9 @@ class ForecastPipeline:
 
         pipeline = cls(
             loader=_loader_for(
-                path, freq=freq, time_col=time_col,
+                path,
+                freq=freq,
+                time_col=time_col,
                 target_cols=target_cols,
                 feature_cols=feature_cols,
                 entity_col=entity_col,
@@ -454,12 +477,15 @@ class ForecastPipeline:
 # Internal helpers
 # ============================================================================
 
+
 def _configure_transforms(transform, entity_col) -> bool:
     """Protect numeric entity IDs and bind lag operations to the panel key."""
     if isinstance(transform, Compose):
         stages = [_configure_transforms(stage, entity_col) for stage in transform.transforms]
         return any(stages)
-    if isinstance(transform, (FeatureLag, StandardScaler, RobustScaler, Log1pTransform, BoxCoxTransform)):
+    if isinstance(
+        transform, (FeatureLag, StandardScaler, RobustScaler, Log1pTransform, BoxCoxTransform)
+    ):
         transform._entity_col = entity_col
     if isinstance(transform, FeatureLag):
         if entity_col and transform.entity_col not in (None, entity_col):
@@ -469,7 +495,15 @@ def _configure_transforms(transform, entity_col) -> bool:
 
 
 def _window_split(
-    window, data, features, split, train_df, val_df, test_df, *, in_frame_order=False,
+    window,
+    data,
+    features,
+    split,
+    train_df,
+    val_df,
+    test_df,
+    *,
+    in_frame_order=False,
 ) -> WindowArrays:
     current = {"train": train_df, "val": val_df, "test": test_df}[split]
     history = None
@@ -480,8 +514,12 @@ def _window_split(
         if split == "test" and val_df is not None:
             history = pd.concat([train_df, val_df])
     return window.apply(
-        current, target_cols=data.target_cols, feature_cols=features,
-        time_col=data.time_col, entity_col=data.entity_col, history=history,
+        current,
+        target_cols=data.target_cols,
+        feature_cols=features,
+        time_col=data.time_col,
+        entity_col=data.entity_col,
+        history=history,
         in_frame_order=in_frame_order,
     )
 
@@ -490,12 +528,13 @@ def _bundle_from_dfs(
     data: TimeSeriesData,
     split: SplitResult,
     train_df: pd.DataFrame,
-    val_df: Optional[pd.DataFrame],
-    test_df: Optional[pd.DataFrame],
-    feature_cols: List[str],
-    transforms: Optional[Compose],
+    val_df: pd.DataFrame | None,
+    test_df: pd.DataFrame | None,
+    feature_cols: list[str],
+    transforms: Compose | None,
 ) -> PipelineBundle:
     """Create a PipelineBundle with DataFrame output (no windowing)."""
+
     # Convert DataFrames to arrays (2D → 3D with dummy lookback=1)
     def _to_3d(df, cols):
         if df is None:

@@ -19,12 +19,12 @@ Usage::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterable, List, Literal, Optional, Type
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .base import BaseForecaster
 
-_registry: dict[str, Type["BaseForecaster"]] = {}
+_registry: dict[str, type[BaseForecaster]] = {}
 
 
 def register(*names: str):
@@ -36,30 +36,29 @@ def register(*names: str):
         class LSTMForecaster(TorchMixin):
             ...
     """
+
     def wrapper(cls):
         for name in names:
             _registry[name.lower()] = cls
         return cls
+
     return wrapper
 
 
-def get(name: str) -> Type["BaseForecaster"]:
+def get(name: str) -> type[BaseForecaster]:
     """Look up a registered forecaster by name (case-insensitive)."""
     cls = _registry.get(name.lower())
     if cls is None:
         available = sorted(_registry.keys())
-        raise KeyError(
-            f"Unknown model {name!r}. "
-            f"Available: {available}"
-        )
+        raise KeyError(f"Unknown model {name!r}. " f"Available: {available}")
     return cls
 
 
 def list_models(
-    paradigm: Optional[str] = None,
-    target_dim: Optional[int | Literal["n"]] = None,
-    exogenous: Optional[bool] = None,
-) -> List[str]:
+    paradigm: str | None = None,
+    target_dim: int | Literal["n"] | None = None,
+    exogenous: bool | None = None,
+) -> list[str]:
     """Return registered model names, optionally filtered by paradigm / capabilities.
 
     Parameters
@@ -74,7 +73,7 @@ def list_models(
     exogenous : bool or None
         If set, only models whose ``exogenous_supported`` matches.
     """
-    results: list[tuple[str, Type[BaseForecaster]]] = []
+    results: list[tuple[str, type[BaseForecaster]]] = []
 
     for k, v in _registry.items():
         # ── Paradigm filter ─────────────────────────────────────

@@ -2,15 +2,16 @@
 
 The generator only reads completed notebooks. It neither executes cells nor fetches resources.
 """
+
 from __future__ import annotations
 
 import argparse
 import base64
+import re
+import struct
 from dataclasses import dataclass, field
 from html import escape, unescape
 from pathlib import Path
-import re
-import struct
 from urllib.parse import unquote, urlsplit
 
 import nbformat
@@ -27,9 +28,20 @@ HTML = "EpiAI-教程.html"
 APP = "08_serve.py"
 CODE = HtmlFormatter(nowrap=True)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-LANG = {"py": "Python", "python": "Python", "bash": "Bash", "shell": "Shell",
-        "powershell": "PowerShell", "json": "JSON", "yaml": "YAML", "csv": "CSV",
-        "text": "文本", "console": "终端", "sh": "Shell", "cmd": "命令行"}
+LANG = {
+    "py": "Python",
+    "python": "Python",
+    "bash": "Bash",
+    "shell": "Shell",
+    "powershell": "PowerShell",
+    "json": "JSON",
+    "yaml": "YAML",
+    "csv": "CSV",
+    "text": "文本",
+    "console": "终端",
+    "sh": "Shell",
+    "cmd": "命令行",
+}
 
 
 def snippet(src, lang="python", index=None):
@@ -46,9 +58,11 @@ def snippet(src, lang="python", index=None):
         html = escape(src)
     badge = f'<span class="counter">第 {index} 个单元</span>' if index else ""
     kind = "cell notebook" if index else "cell"
-    return (f'<div class="{kind}"><div class="toolbar"><span>{escape(LANG.get(lang,lang))}</span>'
-            f'{badge}<button type="button" class="copy" aria-live="polite">复制代码</button></div>'
-            f'<pre class="src" tabindex="0"><code>{html}</code></pre></div>')
+    return (
+        f'<div class="{kind}"><div class="toolbar"><span>{escape(LANG.get(lang,lang))}</span>'
+        f'{badge}<button type="button" class="copy" aria-live="polite">复制代码</button></div>'
+        f'<pre class="src" tabindex="0"><code>{html}</code></pre></div>'
+    )
 
 
 md = MarkdownIt("commonmark", {"html": False}).enable("table")
@@ -70,24 +84,42 @@ def output(out, context, image_index):
             if mime == "image/png":
                 width, height = struct.unpack(">II", raw[16:24])
                 size = f'width="{width}" height="{height}" '
-            return (f'<figure><img {size}decoding="async" alt="{escape(str(alt))}" '
-                    f'src="data:{mime};base64,{payload}"></figure>')
+            return (
+                f'<figure><img {size}decoding="async" alt="{escape(str(alt))}" '
+                f'src="data:{mime};base64,{payload}"></figure>'
+            )
     if "text/html" in data:
         # Only use the tabular part of the Jupyter display, excluding custom scripts and styles.
         table = BeautifulSoup(data["text/html"], "html.parser").find("table")
         if table is not None:
-            safe = {"table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "strong", "b", "em", "br"}
-            for tag in table.select("script,style"): tag.decompose()
+            safe = {
+                "table",
+                "caption",
+                "thead",
+                "tbody",
+                "tfoot",
+                "tr",
+                "td",
+                "th",
+                "strong",
+                "b",
+                "em",
+                "br",
+            }
+            for tag in table.select("script,style"):
+                tag.decompose()
             for tag in [table, *table.find_all(True)]:
                 if tag.name not in safe:
                     tag.unwrap()
                 else:
-                    tag.attrs = {k:v for k,v in tag.attrs.items() if k in ("rowspan","colspan","scope")}
+                    tag.attrs = {
+                        k: v for k, v in tag.attrs.items() if k in ("rowspan", "colspan", "scope")
+                    }
             return str(table)
     if "text/markdown" in data:
         return md.render(data["text/markdown"])
     txt = ANSI.sub("", out.get("text", data.get("text/plain", ""))).rstrip()
-    return '<pre class="printed" tabindex="0">' + escape(txt) + '</pre>' if txt else ""
+    return '<pre class="printed" tabindex="0">' + escape(txt) + "</pre>" if txt else ""
 
 
 def slug(text):
@@ -126,11 +158,11 @@ class Chapter:
                         item.title = re.sub(r"[`*]", "", item.title).strip()
                         item.links[slug(h[1])] = item.key
                         item.links[slug(item.title)] = item.key
-                        source = source[:h.start()] + source[h.end():]
+                        source = source[: h.start()] + source[h.end() :]
                 rendered = md.render(source)
                 headings = BeautifulSoup(rendered, "html.parser").select("h2,h3,h4")
                 if headings:
-                    context = headings[-1].get_text("",strip=True)
+                    context = headings[-1].get_text("", strip=True)
                 body.append(rendered)
             elif cell.cell_type == "code" and cell.source.strip():
                 if cell.execution_count is None:
@@ -140,11 +172,16 @@ class Chapter:
                 results = []
                 for out in cell.get("outputs", []):
                     block = output(out, context, item.image_count + 1)
-                    if block.startswith("<figure>"): item.image_count += 1
-                    if block: results.append(block)
+                    if block.startswith("<figure>"):
+                        item.image_count += 1
+                    if block:
+                        results.append(block)
                 if results:
-                    body.append('<div class="output"><div class="result-label">运行结果</div>' +
-                                "".join(results) + "</div>")
+                    body.append(
+                        '<div class="output"><div class="result-label">运行结果</div>'
+                        + "".join(results)
+                        + "</div>"
+                    )
         item.body = "\n".join(body)
         return item
 
@@ -160,82 +197,120 @@ class Chapter:
             self.links.setdefault(slug(label), target)
             self.links.setdefault(h.get_text("", strip=True), target)
             h["id"] = target
-            if h.name in ("h2","h3"):
+            if h.name in ("h2", "h3"):
                 self.sections.append((h.name, target, label))
-            a = soup.new_tag("a", href="#"+target, attrs={"class":"anchor", "aria-label":"定位本节"})
+            a = soup.new_tag(
+                "a", href="#" + target, attrs={"class": "anchor", "aria-label": "定位本节"}
+            )
             a.string = "#"
             h.append(a)
         for table in soup.select("table"):
-            table.wrap(soup.new_tag("div", attrs={"class":"table-wrap", "tabindex":"0"}))
+            table.wrap(soup.new_tag("div", attrs={"class": "table-wrap", "tabindex": "0"}))
         self.body = str(soup)
 
     def wire_links(self, mapping):
         soup = BeautifulSoup(self.body, "html.parser")
         for a in soup.select("a[href]"):
             url = urlsplit(a["href"])
-            if url.scheme in ("http","https","mailto"):
+            if url.scheme in ("http", "https", "mailto"):
                 a["target"], a["rel"] = "_blank", "noopener noreferrer"
                 continue
             fragment = unquote(url.fragment)
             if url.path:
-                name = unquote(url.path).replace("\\","/").split("/")[-1]
+                name = unquote(url.path).replace("\\", "/").split("/")[-1]
                 if name == HTML:
                     a["href"] = "#cover"
                     continue
                 target = mapping.get(name)
                 if target is None:
                     # Non-course file references remain legible when only the HTML is copied.
-                    a.replace_with(a.get_text() + "（教程目录内的 " + name + "）")
+                    reference = soup.new_tag("span", attrs={"data-course-file": name})
+                    reference.string = a.get_text() + "（教程目录内的 " + name + "）"
+                    a.replace_with(reference)
                     continue
             else:
                 target = self
             anchor = target.links.get(fragment) or target.links.get(slug(fragment))
-            if fragment and fragment.startswith(target.key+"-s"): anchor = fragment
+            if fragment and fragment.startswith(target.key + "-s"):
+                anchor = fragment
             a["href"] = "#" + (anchor or target.key)
         self.body = str(soup)
 
     def section_links(self):
-        return "".join(f'<a class="sub-{kind}" href="#{ref}">{escape(label)}</a>'
-                       for kind, ref,label in self.sections)
+        return "".join(
+            f'<a class="sub-{kind}" href="#{ref}">{escape(label)}</a>'
+            for kind, ref, label in self.sections
+        )
 
-    def render(self, next_chapter):
+    def render(self, previous_chapter, next_chapter):
         meta = ""
         if self.number:
             intro = f"第 {self.number} 课"
             meta = f'<div class="filename"><code>{escape(self.file)}</code></div>'
         else:
-            intro = "学习指南" if self.key=="guide" else "附录"
+            intro = "学习指南" if self.key == "guide" else "附录"
         contents = ""
         if self.sections:
-            contents = ('<details class="small-outline"><summary>本章目录</summary><div class="subnav">'
-                        + self.section_links() + '</div></details>')
+            contents = (
+                '<details class="small-outline"><summary>本页目录</summary><div class="subnav">'
+                + self.section_links()
+                + "</div></details>"
+            )
+        back = ""
+        if previous_chapter:
+            short = (
+                "第 " + previous_chapter.number + " 课" if previous_chapter.number else "学习指南"
+            )
+            back = (
+                f'<a class="next prev" href="#{previous_chapter.key}"><span>上一节 · {short}</span>'
+                f"<strong>←　{escape(previous_chapter.title)}</strong></a>"
+            )
         onward = ""
         if next_chapter:
-            short = "第 "+next_chapter.number+" 课" if next_chapter.number else "附录"
-            onward = (f'<a class="next" href="#{next_chapter.key}"><span>继续阅读 · {short}</span>'
-                      f'<strong>{escape(next_chapter.title)}　→</strong></a>')
-        return (f'<article id="{self.key}"><div class="eyebrow">{intro}</div>'
-                f'<h1>{escape(self.title)}</h1>{meta}{contents}{self.body}{onward}</article>')
+            short = "第 " + next_chapter.number + " 课" if next_chapter.number else "附录"
+            onward = (
+                f'<a class="next" href="#{next_chapter.key}"><span>下一节 · {short}</span>'
+                f"<strong>{escape(next_chapter.title)}　→</strong></a>"
+            )
+        return (
+            f'<article id="{self.key}"><div class="eyebrow">{intro}</div>'
+            f"<h1>{escape(self.title)}</h1>{meta}{contents}{self.body}"
+            f'<nav class="pager" aria-label="相邻章节">{back}{onward}</nav></article>'
+        )
 
 
 def read_chapters(root):
-    guide = (root/"README.md").read_text(encoding="utf-8-sig")
+    guide = (root / "README.md").read_text(encoding="utf-8-sig")
     guide = re.sub(r"^\s*#\s+[^\n]+\n?", "", guide, count=1)
     chapters = [Chapter("guide", "README.md", "开始学习", body=md.render(guide))]
-    order = [f"{i:02d}" for i in range(9)] + [f"D{i:02d}" for i in range(1,7)] + [f"{i:02d}" for i in range(9,15)]
-    order += [f"P{i:02d}" for i in range(1,8)]
+    order = (
+        [f"{i:02d}" for i in range(9)]
+        + [f"D{i:02d}" for i in range(1, 7)]
+        + [f"{i:02d}" for i in range(9, 15)]
+    )
+    order += [f"P{i:02d}" for i in range(1, 8)]
     for number in order:
         files = list(root.glob(f"{number}-*.ipynb"))
-        if len(files)!=1: raise ValueError(f"第 {number} 课文件数量为 {len(files)}")
-        chapters.append(Chapter.from_book(files[0],number))
-    src = (root/APP).read_text(encoding="utf-8-sig")
-    chapters.append(Chapter("service", APP, "预测接口源码",
-        body='<p>第 08 课配套的 <code>08_serve.py</code>。请在教程根目录按该课说明运行服务。</p>'
-             '<details class="service-code"><summary>展开 08_serve.py</summary>' +
-             snippet(src) + '</details>'))
-    mapping = {c.file:c for c in chapters}
-    for c in chapters: c.prepare()
-    for c in chapters: c.wire_links(mapping)
+        if len(files) != 1:
+            raise ValueError(f"第 {number} 课文件数量为 {len(files)}")
+        chapters.append(Chapter.from_book(files[0], number))
+    src = (root / APP).read_text(encoding="utf-8-sig")
+    chapters.append(
+        Chapter(
+            "service",
+            APP,
+            "预测接口源码",
+            body="<p>第 08 课配套的 <code>08_serve.py</code>。请在教程根目录按该课说明运行服务。</p>"
+            '<details class="service-code"><summary>展开 08_serve.py</summary>'
+            + snippet(src)
+            + "</details>",
+        )
+    )
+    mapping = {c.file: c for c in chapters}
+    for c in chapters:
+        c.prepare()
+    for c in chapters:
+        c.wire_links(mapping)
     return chapters
 
 
@@ -327,7 +402,7 @@ li{margin:6px 0}ul,ol{padding-left:1.55em}li::marker{color:var(--teal)}
 hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 blockquote{margin:20px 0;padding:9px 18px;background:var(--tint);border-left:3px solid var(--teal);border-radius:0 6px 6px 0}
 blockquote p{margin:4px 0}
-code,pre,.counter{font-family:"Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace}
+code,pre,.counter{font-variant-ligatures:none;font-family:"Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace}
 :not(pre)>code{padding:2px 5px;background:var(--inline);font-size:.91em;color:var(--contrast);
 border-radius:4px;overflow-wrap:anywhere}
 pre{margin:0;white-space:pre;tab-size:4;overflow:auto;font:14px/1.65 "Cascadia Code","SFMono-Regular",Consolas,monospace}
@@ -370,7 +445,12 @@ details summary{color:var(--teal);font-weight:600;margin:14px 0}
 .next{display:flex;flex-wrap:wrap;gap:9px 18px;justify-content:space-between;padding:16px 19px;
 align-items:center;background:var(--faint);border:1px solid var(--rule);border-radius:7px;
 text-decoration:none;margin-top:32px}.next span{font-size:13px;color:var(--muted)}
-.next:hover{background:var(--tint)}
+.next:hover{background:var(--tint);border-color:var(--teal)}
+.pager{display:flex;gap:12px}
+.pager a{flex:1;display:grid;align-content:start;gap:3px}
+.pager a:not(.prev){text-align:right;justify-content:end;margin-left:auto}
+.pager strong{font-size:14px}
+@media(max-width:650px){.pager{display:grid;margin-top:25px}.pager a.next{margin:0;width:100%}}
 footer{border-top:1px solid var(--rule);padding:22px 0 32px;color:var(--muted);font-size:14px}
 footer .shell{display:flex;align-items:center;justify-content:space-between}
 @media(min-width:1231px){.js .small-outline{display:none}}
@@ -445,7 +525,58 @@ JS = """
   const sublinks=outlines.map(nav=>Array.from(nav.querySelectorAll('a')));
   const headings=sublinks.map(links=>links.map(a=>document.getElementById(a.hash.substring(1))));
   const progress=document.querySelector('.progress');
-  let chapter=-1, part=-1, pending=false;
+  const single=document.body.dataset.reader==='chapter';
+  let chapter=-1, part=-1, pending=false, selected=0;
+
+  function openChapter(){
+    const target=document.getElementById(location.hash.slice(1));
+    const article=target?.closest('article');
+    if(article) selected=articles.indexOf(article);
+    if(!location.hash) selected=0;
+    articles.forEach((el,i)=>{el.hidden=i!==selected});
+    const active=articles[selected];
+    document.title=active.querySelector('h1').textContent+' · EpiAI 官方实战教程';
+    if(active.id==='service') document.querySelector('.service-code').open=true;
+    const destination=article ? target : (location.hash==='#contents' ? target : active);
+    // A jump to content that was hidden until hashchange needs a second layout pass.
+    requestAnimationFrame(()=>{
+      if(destination.id==='contents' && getComputedStyle(destination).position==='sticky'){
+        document.getElementById('find-chapter').focus();
+      }else{
+        destination.scrollIntoView({block:'start'});
+      }
+      update();
+    });
+  }
+  if(single){
+    const search=document.getElementById('find-chapter');
+    const labels=document.querySelectorAll('#contents .entries .side-label');
+    search.addEventListener('input', ()=>{
+      const term=search.value.trim().toLowerCase();
+      menu.forEach(link=>{
+        link.parentElement.hidden=!link.textContent.toLowerCase().includes(term);
+      });
+      labels.forEach(el=>el.hidden=!!term);
+      if(term) document.querySelector('#contents .entries').scrollTop=0;
+      document.getElementById('no-chapter').hidden=menu.some(link=>!link.parentElement.hidden);
+    });
+    function resetSearch(){
+      search.value='';
+      search.dispatchEvent(new Event('input'));
+    }
+    document.addEventListener('keydown', event=>{
+      if(event.key==='/' && event.target!==search && !event.ctrlKey && !event.altKey && !event.metaKey){
+        event.preventDefault();
+        if(!search.getClientRects().length) location.hash='contents';
+        requestAnimationFrame(()=>{search.focus();search.select()});
+      }
+    });
+    search.addEventListener('keydown',event=>{
+      if(event.key==='Escape') resetSearch();
+      if(event.key==='Enter') menu.find(link=>!link.parentElement.hidden)?.click();
+    });
+    window.addEventListener('hashchange',()=>{resetSearch();openChapter()});
+  }
   function indexAt(els,edge){
     let index=-1;
     els.forEach((el,i)=>{if(el.getBoundingClientRect().top<=edge) index=i});
@@ -455,8 +586,9 @@ JS = """
     if(!link) return;
     const side=link.closest('.side');
     if(getComputedStyle(side).position!=='sticky') return;
-    const r=link.getBoundingClientRect(), frame=side.getBoundingClientRect();
-    if(r.bottom>frame.bottom-8 || r.top<frame.top+8) side.scrollTop+=r.top-frame.top-side.clientHeight/3;
+    const scope=single && side.id==='contents' ? link.closest('.entries') : side;
+    const r=link.getBoundingClientRect(), frame=scope.getBoundingClientRect();
+    if(r.bottom>frame.bottom-8 || r.top<frame.top+8) scope.scrollTop+=r.top-frame.top-scope.clientHeight/3;
   }
   function refresh(){
     pending=false;
@@ -464,7 +596,7 @@ JS = """
     const total=doc.scrollHeight-window.innerHeight;
     const y=Math.min(1,Math.max(0,window.scrollY/Math.max(1,total)));
     progress.style.transform='scaleX('+y+')';
-    const current=y>.999 ? articles.length-1 : Math.max(0,indexAt(articles,edge));
+    const current=single ? selected : y>.999 ? articles.length-1 : Math.max(0,indexAt(articles,edge));
     if(chapter!==current){
       menu.forEach((a,i)=>{
         if(i===current) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
@@ -516,6 +648,7 @@ JS = """
   window.addEventListener('beforeprint',()=>{wasOpen=service.open;service.open=true});
   window.addEventListener('afterprint',()=>{service.open=wasOpen});
   doc.classList.add('js');
+  if(single) openChapter();
   if(location.hash==='#service') service.open=true;
   refresh();
 })();
@@ -524,22 +657,35 @@ JS = """
 
 def compose(chapters):
     guide = chapters[0]
-    plots = next(ref for _,ref,label in guide.sections if label.startswith("科研绘图"))
-    install = next((ref for _,ref,label in guide.sections if re.search("安装|Conda|环境准备|准备环境|配置环境|创建环境",label,re.I)),"guide")
+    plots = next(ref for _, ref, label in guide.sections if label.startswith("科研绘图"))
+    install = next(
+        (
+            ref
+            for _, ref, label in guide.sections
+            if re.search("安装|Conda|环境准备|准备环境|配置环境|创建环境", label, re.I)
+        ),
+        "guide",
+    )
     contents, outline, body = [], [], []
     for i, c in enumerate(chapters):
         if c.number:
             num, name = c.number, c.title
         else:
-            num, name = ("序","开始学习") if i==0 else ("附","预测接口源码")
-        if c.number in ("00","D01","09","14","P01"):
-            section = {"00":"基础实战篇","D01":"数据构建篇","09":"高级模型篇","14":"综合回测篇","P01":"自有数据建模实战篇"}[c.number]
+            num, name = ("序", "开始学习") if i == 0 else ("附", "预测接口源码")
+        if c.number in ("00", "D01", "09", "P01"):
+            section = {"00": "基础篇", "D01": "数据篇", "09": "高级篇", "P01": "实战篇"}[c.number]
             contents.append(f'<div class="side-label" style="margin-top:1.15em">{section}</div>')
-        group = ' class="sec"' if c.key=="service" else ""
-        contents.append(f'<div{group}><a href="#{c.key}" data-chapter="{c.key}"><b>{num}</b>'
-                        f'<span>{escape(name)}</span></a></div>')
-        outline.append('<div class="subnav" hidden>'+c.section_links()+'</div>')
-        body.append(c.render(chapters[i+1] if i+1<len(chapters) else None))
+        group = ' class="sec"' if c.key == "service" else ""
+        contents.append(
+            f'<div{group}><a href="#{c.key}" data-chapter="{c.key}"><b>{num}</b>'
+            f"<span>{escape(name)}</span></a></div>"
+        )
+        outline.append('<div class="subnav" hidden>' + c.section_links() + "</div>")
+        body.append(
+            c.render(
+                chapters[i - 1] if i else None, chapters[i + 1] if i + 1 < len(chapters) else None
+            )
+        )
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -589,7 +735,7 @@ def compose(chapters):
 </nav>
 <main>{''.join(body)}</main>
 <aside class="side" id="outline" aria-label="当前章节目录">
-  <div class="side-label" id="outline-title">本章目录</div>
+  <div class="side-label" id="outline-title">本页目录</div>
   {''.join(outline)}<a href="#cover" class="top-link">↑　回到页首</a>
 </aside>
 </div>
@@ -603,37 +749,46 @@ def compose(chapters):
 def verify(html, chapters, root):
     doc = BeautifulSoup(html, "html.parser")
     ids = [x["id"] for x in doc.select("[id]")]
-    assert len(ids)==len(set(ids)), "重复的页内锚点"
+    assert len(ids) == len(set(ids)), "重复的页内锚点"
     assert not doc.select("script[src],link[href],iframe,embed,video,object")
     for a in doc.select("a[href]"):
         href = a["href"]
-        assert href.startswith(("https://","http://","mailto:")) or (
-            href.startswith("#") and href[1:] in ids), f"未解析的链接 {href}"
-    assert len(doc.select("#contents a[data-chapter]"))==len(chapters)==len(doc.select("#outline .subnav"))
-    assert len(doc.select("pre.src code"))==len(doc.select("button.copy"))
+        assert href.startswith(("https://", "http://", "mailto:")) or (
+            href.startswith("#") and href[1:] in ids
+        ), f"未解析的链接 {href}"
+    assert (
+        len(doc.select("#contents a[data-chapter]"))
+        == len(chapters)
+        == len(doc.select("#outline .subnav"))
+    )
+    assert len(doc.select("pre.src code")) == len(doc.select("button.copy"))
     images = doc.select("img")
-    assert len(images)==sum(c.image_count for c in chapters)
-    assert all(i.get("src","").startswith("data:image/") and i.get("alt") for i in images)
+    assert len(images) == sum(c.image_count for c in chapters)
+    assert all(i.get("src", "").startswith("data:image/") and i.get("alt") for i in images)
     for c in chapters:
         article = doc.find("article", id=c.key)
         actual = [e.get_text() for e in article.select(".notebook pre.src code")]
-        assert actual==c.sources, f"{c.file} 源码与离线阅读版不一致"
-        assert len(article.select("img"))==c.image_count
-    assert doc.select_one("#service pre.src code").get_text()==(root/APP).read_text(encoding="utf-8-sig")
-    print(f"离线版校验通过，28 课，{sum(len(c.sources) for c in chapters)} 个代码单元，"
-          f"{len(images)} 张图，{len(doc.select('table'))} 张表，{len(ids)} 个锚点。")
+        assert actual == c.sources, f"{c.file} 源码与离线阅读版不一致"
+        assert len(article.select("img")) == c.image_count
+    assert doc.select_one("#service pre.src code").get_text() == (root / APP).read_text(
+        encoding="utf-8-sig"
+    )
+    print(
+        f"离线版校验通过，28 课，{sum(len(c.sources) for c in chapters)} 个代码单元，"
+        f"{len(images)} 张图，{len(doc.select('table'))} 张表，{len(ids)} 个锚点。"
+    )
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory",type=Path,nargs="?",default=Path.cwd())
-    parser.add_argument("--out",type=Path,default=None)
-    args=parser.parse_args()
-    chapters=read_chapters(args.directory)
-    html=compose(chapters)
-    verify(html,chapters,args.directory)
-    (args.out or args.directory / HTML).write_text(html,encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, nargs="?", default=Path.cwd())
+    parser.add_argument("--out", type=Path, default=None)
+    args = parser.parse_args()
+    chapters = read_chapters(args.directory)
+    html = compose(chapters)
+    verify(html, chapters, args.directory)
+    (args.out or args.directory / HTML).write_text(html, encoding="utf-8")
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     main()

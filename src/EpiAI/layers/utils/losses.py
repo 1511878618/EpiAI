@@ -16,10 +16,9 @@
 Loss functions for PyTorch.
 """
 
+import numpy as np
 import torch as t
 import torch.nn as nn
-import numpy as np
-import pdb
 
 
 def divide_no_nan(a, b):
@@ -27,17 +26,18 @@ def divide_no_nan(a, b):
     a/b where the resulted NaN or Inf are replaced by 0.
     """
     result = a / b
-    result[result != result] = .0
-    result[result == np.inf] = .0
+    result[result != result] = 0.0
+    result[result == np.inf] = 0.0
     return result
 
 
-class mape_loss(nn.Module):
+class MAPELoss(nn.Module):
     def __init__(self):
-        super(mape_loss, self).__init__()
+        super().__init__()
 
-    def forward(self, insample: t.Tensor, freq: int,
-                forecast: t.Tensor, target: t.Tensor, mask: t.Tensor) -> t.float:
+    def forward(
+        self, insample: t.Tensor, freq: int, forecast: t.Tensor, target: t.Tensor, mask: t.Tensor
+    ) -> t.float:
         """
         MAPE loss as defined in: https://en.wikipedia.org/wiki/Mean_absolute_percentage_error
 
@@ -50,12 +50,16 @@ class mape_loss(nn.Module):
         return t.mean(t.abs((forecast - target) * weights))
 
 
-class smape_loss(nn.Module):
-    def __init__(self):
-        super(smape_loss, self).__init__()
+mape_loss = MAPELoss  # Backward-compatible name
 
-    def forward(self, insample: t.Tensor, freq: int,
-                forecast: t.Tensor, target: t.Tensor, mask: t.Tensor) -> t.float:
+
+class SMAPELoss(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+    def forward(
+        self, insample: t.Tensor, freq: int, forecast: t.Tensor, target: t.Tensor, mask: t.Tensor
+    ) -> t.float:
         """
         sMAPE loss as defined in https://robjhyndman.com/hyndsight/smape/ (Makridakis 1993)
 
@@ -64,16 +68,22 @@ class smape_loss(nn.Module):
         :param mask: 0/1 mask. Shape: batch, time
         :return: Loss value
         """
-        return 200 * t.mean(divide_no_nan(t.abs(forecast - target),
-                                          t.abs(forecast.data) + t.abs(target.data)) * mask)
+        return 200 * t.mean(
+            divide_no_nan(t.abs(forecast - target), t.abs(forecast.data) + t.abs(target.data))
+            * mask
+        )
 
 
-class mase_loss(nn.Module):
+smape_loss = SMAPELoss  # Backward-compatible name
+
+
+class MASELoss(nn.Module):
     def __init__(self):
-        super(mase_loss, self).__init__()
+        super().__init__()
 
-    def forward(self, insample: t.Tensor, freq: int,
-                forecast: t.Tensor, target: t.Tensor, mask: t.Tensor) -> t.float:
+    def forward(
+        self, insample: t.Tensor, freq: int, forecast: t.Tensor, target: t.Tensor, mask: t.Tensor
+    ) -> t.float:
         """
         MASE loss as defined in "Scaled Errors" https://robjhyndman.com/papers/mase.pdf
 
@@ -87,3 +97,6 @@ class mase_loss(nn.Module):
         masep = t.mean(t.abs(insample[:, freq:] - insample[:, :-freq]), dim=1)
         masked_masep_inv = divide_no_nan(mask, masep[:, None])
         return t.mean(t.abs(target - forecast) * masked_masep_inv)
+
+
+mase_loss = MASELoss  # Backward-compatible name

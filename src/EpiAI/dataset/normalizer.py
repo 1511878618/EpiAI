@@ -6,9 +6,8 @@ Contains
 - TensorStandardScaler : nn.Module-based standardizer with fit/transform API
 - normalize_split_data : fit-on-train, transform-all helper for CitySplitData
 """
-from __future__ import annotations
 
-from typing import Optional
+from __future__ import annotations
 
 import torch
 import torch.nn as nn
@@ -32,7 +31,7 @@ class TensorStandardScaler(nn.Module):
         dims: DimType = (0, 1),
         eps: float = 1e-8,
         unbiased: bool = False,
-        clip_std_min: Optional[float] = None,
+        clip_std_min: float | None = None,
         check_shape: bool = True,
     ) -> None:
         super().__init__()
@@ -83,7 +82,7 @@ class TensorStandardScaler(nn.Module):
             shape[d] = 1
         return tuple(shape)
 
-    def fit(self, x: torch.Tensor) -> "TensorStandardScaler":
+    def fit(self, x: torch.Tensor) -> TensorStandardScaler:
         if not torch.is_tensor(x):
             raise TypeError("x must be a torch.Tensor")
 
@@ -131,7 +130,7 @@ def normalize_split_data(
     normalize_y: bool = True,
     x_norm_dims: tuple[int, ...] = (0, 1),
     y_norm_dims: tuple[int, ...] = (0, 1),
-) -> tuple[CitySplitData, Optional[TensorStandardScaler], Optional[TensorStandardScaler]]:
+) -> tuple[CitySplitData, TensorStandardScaler | None, TensorStandardScaler | None]:
     """
     Fit normalizers on train split only, then transform train/val/test.
     Mark is passed through unchanged.

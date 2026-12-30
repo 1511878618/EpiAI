@@ -11,26 +11,45 @@ from EpiAI.inference import ModelVault
 
 def make_task(multiple=True, transforms=None):
     t = np.arange(96)
-    data = pd.DataFrame({
-        "time": pd.date_range("2015-01-01", periods=len(t), freq="MS"),
-        "a": 5 + np.sin(t / 3),
-        "b": 100 + t * .2 + np.cos(t / 5),
-    })
+    data = pd.DataFrame(
+        {
+            "time": pd.date_range("2015-01-01", periods=len(t), freq="MS"),
+            "a": 5 + np.sin(t / 3),
+            "b": 100 + t * 0.2 + np.cos(t / 5),
+        }
+    )
     return ForecastTask(
-        data=data, target=["a", "b"] if multiple else "a",
-        split=TimeSplit(train_ratio=.6, val_ratio=.2), freq="MS",
-        horizon=3, lookback=6, transforms=transforms,
+        data=data,
+        target=["a", "b"] if multiple else "a",
+        split=TimeSplit(train_ratio=0.6, val_ratio=0.2),
+        freq="MS",
+        horizon=3,
+        lookback=6,
+        transforms=transforms,
     )
 
 
-@pytest.mark.parametrize("metric,expected", [
-    ("MAE", "a"), ("RMSE", "b"), ("MAPE", "a"), ("R2", "b"), ("PearsonR", "a"),
-])
+@pytest.mark.parametrize(
+    "metric,expected",
+    [
+        ("MAE", "a"),
+        ("RMSE", "b"),
+        ("MAPE", "a"),
+        ("R2", "b"),
+        ("PearsonR", "a"),
+    ],
+)
 def test_best_metric_direction(metric, expected):
-    metrics = pd.DataFrame({
-        "MAE": [1, 2], "RMSE": [4, 3], "MAPE": [1, 9],
-        "R2": [-.4, .3], "PearsonR": [.8, .7],
-    }, index=["a", "b"])
+    metrics = pd.DataFrame(
+        {
+            "MAE": [1, 2],
+            "RMSE": [4, 3],
+            "MAPE": [1, 9],
+            "R2": [-0.4, 0.3],
+            "PearsonR": [0.8, 0.7],
+        },
+        index=["a", "b"],
+    )
     assert ModelVault({}, metrics, None).best(metric) == expected
 
 
@@ -39,7 +58,9 @@ def test_best_requires_observed_scores():
         ModelVault({}, pd.DataFrame({"MAE": [np.nan]}), None).best("MAE")
 
 
-@pytest.mark.parametrize("method,attr", [("compare", "compare_failures"), ("fit_full", "fit_failures")])
+@pytest.mark.parametrize(
+    "method,attr", [("compare", "compare_failures"), ("fit_full", "fit_failures")]
+)
 def test_skip_on_error(method, attr):
     run = getattr(make_task(False), method)
     with pytest.raises(KeyError, match="no_such_model"):
@@ -61,11 +82,15 @@ def test_multiple_targets_with_transforms_and_cache(tmp_path):
     expected = task.data.set_index("time")
     for target, group in table.groupby("target"):
         np.testing.assert_allclose(
-            group.y_true, expected.loc[group.time, target], rtol=1e-5,
+            group.y_true,
+            expected.loc[group.time, target],
+            rtol=1e-5,
         )
         mae = (group.y_true - group.y_pred).abs().mean()
         assert vault.metrics_by_target.loc[("linearreg", target), "MAE"] == pytest.approx(mae)
-    assert vault.metrics.loc["linearreg", "MAE"] == pytest.approx(vault.metrics_by_target.MAE.mean())
+    assert vault.metrics.loc["linearreg", "MAE"] == pytest.approx(
+        vault.metrics_by_target.MAE.mean()
+    )
     cached = task.compare(["linearreg"], cache_dir=cache, skip_on_error=False)
     pd.testing.assert_frame_equal(table, cached.test_predictions["linearreg"])
     assert vault.best("MAE", target="b") == "linearreg"
@@ -97,7 +122,7 @@ def test_vault_known_future_columns_and_gap():
     task = make_task(False)
     task.features = ["a", "b"]
     vault = task.fit_full(["sf_arima"], skip_on_error=False)
-    x = pd.DataFrame({"b": [120., 121., 122.]})
+    x = pd.DataFrame({"b": [120.0, 121.0, 122.0]})
     with pytest.raises(ValueError, match="X_future"):
         vault.predict(3)
     with pytest.raises(ValueError, match="b"):
@@ -105,7 +130,9 @@ def test_vault_known_future_columns_and_gap():
     direct = vault.get("sf_arima").forecast(3, X_future=x).ravel()
     np.testing.assert_allclose(vault.predict(3, X_future=x).sf_arima, direct, rtol=1e-5)
     vault.feed(pd.DataFrame({"time": [pd.Timestamp("2023-01-01")], "a": [6.0], "b": [120.0]}))
-    np.testing.assert_allclose(vault.predict(2, X_future=x.iloc[1:]).sf_arima, direct[1:], rtol=1e-5)
+    np.testing.assert_allclose(
+        vault.predict(2, X_future=x.iloc[1:]).sf_arima, direct[1:], rtol=1e-5
+    )
 
 
 def test_explicit_failure_while_refitting_keeps_original_vault():

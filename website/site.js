@@ -25,8 +25,16 @@ groups.forEach((button,i) => button.addEventListener("click", () => {
   active = i;
   query.value = "";
   showGroup(i);
+  document.querySelector("#courses").scrollIntoView({block:"start"});
 }));
 query.addEventListener("input", () => showGroup(active));
+document.addEventListener("keydown", event => {
+  if(event.key === "/" && event.target !== query && !event.ctrlKey && !event.altKey && !event.metaKey){
+    event.preventDefault();
+    query.focus();
+    query.select();
+  }
+});
 showGroup(active);
 
 const chart = $("#chart");

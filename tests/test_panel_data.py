@@ -1,4 +1,5 @@
 """Regression tests for keyed panels and chronological evaluation windows."""
+
 from io import BytesIO, StringIO
 
 import numpy as np
@@ -6,34 +7,65 @@ import pandas as pd
 import pytest
 
 from EpiAI.dataset import (
-    CrossValidationSplit, CsvLoader, CustomIndexSplit, DataFrameLoader,
-    EntitySplit, EntityTimeSplit, FeatureLag, ForecastPipeline,
-    Log1pTransform, ParquetLoader, SelectColumns, SlidingWindow,
-    StandardScaler, TimeSplit, load_data, validate_panel,
+    CrossValidationSplit,
+    CsvLoader,
+    CustomIndexSplit,
+    DataFrameLoader,
+    EntitySplit,
+    EntityTimeSplit,
+    FeatureLag,
+    ForecastPipeline,
+    Log1pTransform,
+    ParquetLoader,
+    SelectColumns,
+    SlidingWindow,
+    StandardScaler,
+    TimeSplit,
+    load_data,
+    validate_panel,
 )
 
 
 def panel(n=93, ids=("001", "NA", "021")):
     # Encoded offsets make cross-entity contamination visible in raw values.
-    return pd.concat([
-        pd.DataFrame({
-            "region": code, "month": pd.date_range("2013-04-01", periods=n, freq="MS"),
-            "cases": 100 * i + np.arange(n), "other": 500 + np.arange(n),
-            "temp": 10 + np.arange(n), "extra": -10,
-        })
-        for i, code in enumerate(ids)
-    ], ignore_index=True).sample(frac=1, random_state=17)
+    return pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "region": code,
+                    "month": pd.date_range("2013-04-01", periods=n, freq="MS"),
+                    "cases": 100 * i + np.arange(n),
+                    "other": 500 + np.arange(n),
+                    "temp": 10 + np.arange(n),
+                    "extra": -10,
+                }
+            )
+            for i, code in enumerate(ids)
+        ],
+        ignore_index=True,
+    ).sample(frac=1, random_state=17)
 
 
-SCHEMA = dict(time_col="month", entity_col="region", target_cols="cases", feature_cols=["cases"])
+SCHEMA = {
+    "time_col": "month",
+    "entity_col": "region",
+    "target_cols": "cases",
+    "feature_cols": ["cases"],
+}
 
 
 def test_ratio_split_and_complete_vs_first_step_coverage():
     df = panel()
     original = df.copy()
     b = ForecastPipeline.quick(
-        df, **SCHEMA, train_ratio=0.6, val_ratio=0.2, lookback=12,
-        horizon=3, normalize=False, freq="MS",
+        df,
+        **SCHEMA,
+        train_ratio=0.6,
+        val_ratio=0.2,
+        lookback=12,
+        horizon=3,
+        normalize=False,
+        freq="MS",
     )
     pd.testing.assert_frame_equal(df, original)
     assert (b.n_train, b.n_val, b.n_test) == (123, 51, 51)
@@ -64,8 +96,17 @@ def test_ratio_split_and_complete_vs_first_step_coverage():
 def test_ahead_stride_multiple_targets_and_no_validation():
     df = panel(20, ids=(101, 106))
     b = ForecastPipeline.quick(
-        df, "month", ["cases", "other"], ["temp", "cases"], entity_col="region",
-        lookback=3, horizon=2, ahead=2, stride=3, train_ratio=.6, val_ratio=0,
+        df,
+        "month",
+        ["cases", "other"],
+        ["temp", "cases"],
+        entity_col="region",
+        lookback=3,
+        horizon=2,
+        ahead=2,
+        stride=3,
+        train_ratio=0.6,
+        val_ratio=0,
         normalize=False,
     )
     assert (b.n_train, b.n_val, b.n_test) == (4, 0, 6)
@@ -104,15 +145,20 @@ def test_short_splits_and_unbalanced_history_are_local():
 def test_per_entity_boundaries_and_held_out_entities():
     df = panel(14, ids=("a", "b"))
     b = ForecastPipeline(
-        CsvLoader(**SCHEMA), EntityTimeSplit({
-            "a": ("2013-11-01", "2014-01-01"),
-            "b": ("2013-12-01", "2014-02-01"),
-        }), window=SlidingWindow(4, 2),
+        CsvLoader(**SCHEMA),
+        EntityTimeSplit(
+            {
+                "a": ("2013-11-01", "2014-01-01"),
+                "b": ("2013-12-01", "2014-02-01"),
+            }
+        ),
+        window=SlidingWindow(4, 2),
     ).run(df)
     assert b.val_y[:, 0, 0].tolist() == [7, 108]
     assert b.test_y[:, 0, 0].tolist() == [9, 10, 11, 12, 110, 111, 112]
     other = ForecastPipeline(
-        CsvLoader(**SCHEMA), EntitySplit(["a"], [], ["b"]),
+        CsvLoader(**SCHEMA),
+        EntitySplit(["a"], [], ["b"]),
         window=SlidingWindow(4, 2),
     ).run(df)
     assert other.n_test == 9
@@ -140,7 +186,8 @@ def test_scalers_and_lags_are_trained_in_sequence_and_preserve_numeric_keys():
     df = panel(20, ids=(1, 2))
     scaler = StandardScaler()
     b = ForecastPipeline(
-        CsvLoader(**SCHEMA), TimeSplit(train_ratio=.6, val_ratio=.2),
+        CsvLoader(**SCHEMA),
+        TimeSplit(train_ratio=0.6, val_ratio=0.2),
         transforms=[Log1pTransform(), FeatureLag(["cases"], [1]), scaler],
         window=SlidingWindow(3, 2),
     ).run(df)
@@ -154,11 +201,14 @@ def test_scalers_and_lags_are_trained_in_sequence_and_preserve_numeric_keys():
     truth = b.data.df.loc[b.val_df.index, "cases"]
     np.testing.assert_allclose(np.expm1(inv.cases), truth)
     np.testing.assert_allclose(np.expm1(inv.cases_lag_1), np.expm1(inv.cases) - 1)
-    np.testing.assert_allclose(b.get_y_series_inverse("test").ravel(),
-                               np.expm1(scaler.inverse(b.test_df).cases), rtol=1e-5)
+    np.testing.assert_allclose(
+        b.get_y_series_inverse("test").ravel(), np.expm1(scaler.inverse(b.test_df).cases), rtol=1e-5
+    )
     kept = ForecastPipeline(
-        DataFrameLoader(**SCHEMA), TimeSplit(train_ratio=.6, val_ratio=.2),
-        transforms=SelectColumns(keep=["cases"]), window=SlidingWindow(3, 2),
+        DataFrameLoader(**SCHEMA),
+        TimeSplit(train_ratio=0.6, val_ratio=0.2),
+        transforms=SelectColumns(keep=["cases"]),
+        window=SlidingWindow(3, 2),
     ).run(df)
     assert kept.test_index.entity.tolist() == [1] * 3 + [2] * 3
 
@@ -193,8 +243,9 @@ def test_frame_csv_and_parquet_are_interchangeable(tmp_path):
     direct = ForecastPipeline.quick(df, **SCHEMA, lookback=4, horizon=2)
     np.testing.assert_array_equal(from_parquet.test_x, direct.test_x)
     pd.testing.assert_frame_equal(from_parquet.test_index, direct.test_index)
-    pipe = ForecastPipeline(ParquetLoader(**SCHEMA), TimeSplit(train_ratio=.7),
-                            window=SlidingWindow(4, 2))
+    pipe = ForecastPipeline(
+        ParquetLoader(**SCHEMA), TimeSplit(train_ratio=0.7), window=SlidingWindow(4, 2)
+    )
     np.testing.assert_array_equal(pipe.run(df).val_x, pipe.run(parquet).val_x)
     assert pipe.run(subset).data.n_entities == 2
 
@@ -217,7 +268,7 @@ def test_validation_and_empty_features():
         DataFrameLoader(**SCHEMA).load(df.assign(cases="invalid"))
     numeric = DataFrameLoader(**SCHEMA).load(df.assign(cases=df.cases.astype(str)))
     assert pd.api.types.is_numeric_dtype(numeric.df.cases)
-    b = ForecastPipeline.quick(df, "month", "cases", [], "region", 3, 2, .5, 0)
+    b = ForecastPipeline.quick(df, "month", "cases", [], "region", 3, 2, 0.5, 0)
     assert b.train_x.shape == (0, 3, 0)
     assert b.test_x.shape == (6, 3, 0)
     assert (b.lookback, b.horizon, b.n_features) == (3, 2, 0)
@@ -226,15 +277,26 @@ def test_validation_and_empty_features():
 def test_single_series_and_window_parameters():
     df = panel(20, ids=("a",)).drop(columns="region")
     b = ForecastPipeline.quick(
-        df, "month", "cases", "cases", lookback=4, horizon=3,
-        train_ratio=.6, val_ratio=.2, normalize=False,
+        df,
+        "month",
+        "cases",
+        "cases",
+        lookback=4,
+        horizon=3,
+        train_ratio=0.6,
+        val_ratio=0.2,
+        normalize=False,
     )
     assert (b.n_train, b.n_val, b.n_test) == (6, 2, 2)
     assert b.test_index.entity.isna().all()
     assert b.test_x[0, :, 0].tolist() == [12, 13, 14, 15]
     assert b.evaluation_windows("first_step")[1].ravel().tolist() == [16, 17, 18, 19]
-    for kwargs in (dict(lookback=0, horizon=1), dict(lookback=1, horizon=-1),
-                   dict(lookback=1, horizon=1, ahead=-1), dict(lookback=1, horizon=2, stride=0)):
+    for kwargs in (
+        {"lookback": 0, "horizon": 1},
+        {"lookback": 1, "horizon": -1},
+        {"lookback": 1, "horizon": 1, "ahead": -1},
+        {"lookback": 1, "horizon": 2, "stride": 0},
+    ):
         with pytest.raises(ValueError):
             SlidingWindow(**kwargs)
 
@@ -246,8 +308,9 @@ def test_missing_entity_in_split_map_or_invalid_boundary_is_rejected():
         EntityTimeSplit({"a": cut}).split(data)
     with pytest.raises(ValueError, match="boundary"):
         EntityTimeSplit({"a": cut, "b": (pd.NaT, cut[1])}).split(data)
-    b = ForecastPipeline(DataFrameLoader(**SCHEMA), EntityTimeSplit({"a": cut}),
-                         window=SlidingWindow(4, 3, ahead=2)).run(data.select_entities(["a"]))
+    b = ForecastPipeline(
+        DataFrameLoader(**SCHEMA), EntityTimeSplit({"a": cut}), window=SlidingWindow(4, 3, ahead=2)
+    ).run(data.select_entities(["a"]))
     assert b.test_index.lead.tolist() == [(3, 4, 5)] * len(b.test_x)
     assert len(b.test_x) > 0
     assert b.evaluation_windows("first_step")[2].iloc[0].lead == (3,)

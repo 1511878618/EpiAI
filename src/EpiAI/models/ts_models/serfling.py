@@ -7,11 +7,13 @@ Serfling 回归是经典的传染病基线模型：
 Fits on the full training sequence, forecasts forward.
 No exogenous variables supported.
 """
+
 from __future__ import annotations
 
 import numpy as np
 from sklearn.linear_model import LinearRegression
 
+from EpiAI._compat import legacy_keywords
 from EpiAI.models.base import TSMixin
 from EpiAI.models.registry import register
 
@@ -60,14 +62,15 @@ class SerflingForecaster(TSMixin):
         features = []
         # Trend (polynomial)
         for p in range(1, self.trend_order + 1):
-            features.append(t ** p)
+            features.append(t**p)
         # Fourier seasonal terms
         for k in range(1, self.fourier_order + 1):
             features.append(np.sin(2 * np.pi * k * t / self.seasonal_periods))
             features.append(np.cos(2 * np.pi * k * t / self.seasonal_periods))
         return np.column_stack(features)
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """Fit Serfling regression on training sequence.
 
         Parameters
@@ -86,13 +89,14 @@ class SerflingForecaster(TSMixin):
         self._y_train = y_train.copy()
         n = len(y_train)
         t = np.arange(n)
-        X = self._build_features(t)
+        features = self._build_features(t)
 
         self.model_ = LinearRegression()
-        self.model_.fit(X, y_train)
+        self.model_.fit(features, y_train)
         return self
 
-    def predict_sequence(self, y_test, X_test=None, update_state=True, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, update_state=True, **kwargs):
         """Predict on test sequence using the fitted model.
 
         Parameters
@@ -111,9 +115,9 @@ class SerflingForecaster(TSMixin):
         n_train = len(self._y_train)
         n_test = len(y_test)
         t = np.arange(n_train, n_train + n_test)
-        X = self._build_features(t)
+        features = self._build_features(t)
 
-        pred = self.model_.predict(X)
+        pred = self.model_.predict(features)
         if self.clip_negative:
             pred = np.clip(pred, 0, None)
 
@@ -122,7 +126,8 @@ class SerflingForecaster(TSMixin):
 
         return pred
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs):
         """Forecast future values.
 
         Parameters
@@ -137,9 +142,9 @@ class SerflingForecaster(TSMixin):
         """
         n_train = len(self._y_train)
         t = np.arange(n_train, n_train + n_periods)
-        X = self._build_features(t)
+        features = self._build_features(t)
 
-        pred = self.model_.predict(X)
+        pred = self.model_.predict(features)
         if self.clip_negative:
             pred = np.clip(pred, 0, None)
 

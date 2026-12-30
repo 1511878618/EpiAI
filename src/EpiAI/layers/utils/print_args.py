@@ -11,19 +11,21 @@ def print_args(args):
     print(f'  {"Checkpoints:":<20}{args.checkpoints:<20}')
     print()
 
-    if args.task_name in ['long_term_forecast', 'short_term_forecast']:
+    if args.task_name in ["long_term_forecast", "short_term_forecast"]:
         print("\033[1m" + "Forecasting Task" + "\033[0m")
         print(f'  {"Seq Len:":<20}{args.seq_len:<20}{"Label Len:":<20}{args.label_len:<20}')
-        print(f'  {"Pred Len:":<20}{args.pred_len:<20}{"Seasonal Patterns:":<20}{args.seasonal_patterns:<20}')
+        print(
+            f'  {"Pred Len:":<20}{args.pred_len:<20}{"Seasonal Patterns:":<20}{args.seasonal_patterns:<20}'
+        )
         print(f'  {"Inverse:":<20}{args.inverse:<20}')
         print()
 
-    if args.task_name == 'imputation':
+    if args.task_name == "imputation":
         print("\033[1m" + "Imputation Task" + "\033[0m")
         print(f'  {"Mask Rate:":<20}{args.mask_rate:<20}')
         print()
 
-    if args.task_name == 'anomaly_detection':
+    if args.task_name == "anomaly_detection":
         print("\033[1m" + "Anomaly Detection Task" + "\033[0m")
         print(f'  {"Anomaly Ratio:":<20}{args.anomaly_ratio:<20}')
         print()
@@ -53,6 +55,8 @@ def print_args(args):
     print()
 
     print("\033[1m" + "De-stationary Projector Params" + "\033[0m")
-    p_hidden_dims_str = ', '.join(map(str, args.p_hidden_dims))
-    print(f'  {"P Hidden Dims:":<20}{p_hidden_dims_str:<20}{"P Hidden Layers:":<20}{args.p_hidden_layers:<20}') 
+    p_hidden_dims_str = ", ".join(map(str, args.p_hidden_dims))
+    print(
+        f'  {"P Hidden Dims:":<20}{p_hidden_dims_str:<20}{"P Hidden Layers:":<20}{args.p_hidden_layers:<20}'
+    )
     print()

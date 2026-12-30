@@ -16,11 +16,11 @@ Model registry
 """
 
 from EpiAI.dataset import ForecastPipeline, PipelineBundle
-from EpiAI.trainer import EpiAITrainer, TrainResult
-from EpiAI.inference import InferencePipeline, ModelVault, DeploymentRuntime
-from EpiAI.task import ForecastTask
-from EpiAI.results import BacktestResult
+from EpiAI.inference import DeploymentRuntime, InferencePipeline, ModelVault
 from EpiAI.models.registry import get, list_models
+from EpiAI.results import BacktestResult
+from EpiAI.task import ForecastTask
+from EpiAI.trainer import EpiAITrainer, TrainResult
 
 __all__ = [
     "ForecastPipeline",

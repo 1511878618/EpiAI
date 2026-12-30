@@ -8,7 +8,6 @@ pipeline format-agnostic.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Union
 
 import pandas as pd
 
@@ -24,8 +23,13 @@ class DataFrameLoader(DataLoader):
     """
 
     def __init__(
-        self, time_col: str, target_cols, feature_cols=None,
-        entity_col: Optional[str] = None, *, freq: Optional[str] = None,
+        self,
+        time_col: str,
+        target_cols,
+        feature_cols=None,
+        entity_col: str | None = None,
+        *,
+        freq: str | None = None,
     ) -> None:
         self.time_col = time_col
         self.target_cols = _columns(target_cols)
@@ -45,8 +49,11 @@ class DataFrameLoader(DataLoader):
         if self.freq is not None:
             metadata["freq"] = self.freq
         return TimeSeriesData(
-            df=frame, time_col=self.time_col, target_cols=self.target_cols,
-            feature_cols=self.feature_cols, entity_col=self.entity_col,
+            df=frame,
+            time_col=self.time_col,
+            target_cols=self.target_cols,
+            feature_cols=self.feature_cols,
+            entity_col=self.entity_col,
             metadata=metadata,
         )
 
@@ -59,9 +66,16 @@ class CsvLoader(DataFrameLoader):
     """
 
     def __init__(
-        self, time_col: str, target_cols, feature_cols=None,
-        entity_col: Optional[str] = None, sep: str = ",", parse_dates: bool = True,
-        *, freq: Optional[str] = None, **csv_kwargs,
+        self,
+        time_col: str,
+        target_cols,
+        feature_cols=None,
+        entity_col: str | None = None,
+        sep: str = ",",
+        parse_dates: bool = True,
+        *,
+        freq: str | None = None,
+        **csv_kwargs,
     ) -> None:
         super().__init__(time_col, target_cols, feature_cols, entity_col, freq=freq)
         self.sep = sep
@@ -93,8 +107,13 @@ class ParquetLoader(DataFrameLoader):
     """Load a Parquet file or reuse its column mapping on a DataFrame."""
 
     def __init__(
-        self, time_col: str, target_cols, feature_cols=None,
-        entity_col: Optional[str] = None, *, freq: Optional[str] = None,
+        self,
+        time_col: str,
+        target_cols,
+        feature_cols=None,
+        entity_col: str | None = None,
+        *,
+        freq: str | None = None,
         **parquet_kwargs,
     ) -> None:
         super().__init__(time_col, target_cols, feature_cols, entity_col, freq=freq)
@@ -109,6 +128,7 @@ class ParquetLoader(DataFrameLoader):
 # ============================================================================
 # Tensor Loader  (legacy .pt 3-D tensor format)
 # ============================================================================
+
 
 class TensorLoader(DataLoader):
     """Load the legacy ``Align_data_tensor_with_name.pt`` format.
@@ -136,17 +156,21 @@ class TensorLoader(DataLoader):
 
     def __init__(
         self,
-        target_feature_names: List[str],
+        target_feature_names: list[str],
         input_feature_mode: str = "all",
-        input_feature_names: Optional[List[str]] = None,
-        mark_feature_names: Optional[List[str]] = None,
+        input_feature_names: list[str] | None = None,
+        mark_feature_names: list[str] | None = None,
         remove_mark_from_input: bool = True,
         city_dim: int = 1,
         time_label: str = "Year/Month",
         province_label: str = "province",
         feature_label: str = "feature",
     ) -> None:
-        self.target_feature_names = target_feature_names if isinstance(target_feature_names, list) else [target_feature_names]
+        self.target_feature_names = (
+            target_feature_names
+            if isinstance(target_feature_names, list)
+            else [target_feature_names]
+        )
         self.input_feature_mode = input_feature_mode
         self.input_feature_names = input_feature_names or []
         self.mark_feature_names = mark_feature_names or []
@@ -159,17 +183,17 @@ class TensorLoader(DataLoader):
     def load(self, path: str) -> TimeSeriesData:
         try:
             import torch
-        except ImportError:
-            raise ImportError("TensorLoader requires PyTorch (torch).")
+        except ImportError as exc:
+            raise ImportError("TensorLoader requires PyTorch (torch).") from exc
 
         obj = torch.load(path, weights_only=False)
-        tensor = obj["tensor"]         # (time, city, feature)
+        tensor = obj["tensor"]  # (time, city, feature)
         coords: dict = obj["coords"]
 
         n_time, n_city, n_feat = tensor.shape
 
         # ── Resolve feature names ────────────────────────────────────
-        all_feature_names: List[str] = coords.get(self.feature_label, [])
+        all_feature_names: list[str] = coords.get(self.feature_label, [])
         if not all_feature_names:
             all_feature_names = [f"feat_{i}" for i in range(n_feat)]
 
@@ -191,17 +215,18 @@ class TensorLoader(DataLoader):
 
         # Optionally remove mark features
         if self.remove_mark_from_input and self.mark_feature_names:
-            mark_indices = {feat_name_to_idx[n]
-                           for n in self.mark_feature_names if n in feat_name_to_idx}
+            mark_indices = {
+                feat_name_to_idx[n] for n in self.mark_feature_names if n in feat_name_to_idx
+            }
             input_indices = [i for i in input_indices if i not in mark_indices]
 
         # ── Resolve time axis ────────────────────────────────────────
-        time_labels: List[str] = coords.get(self.time_label, [])
+        time_labels: list[str] = coords.get(self.time_label, [])
         if not time_labels:
             time_labels = [str(t) for t in range(n_time)]
 
         # ── Resolve city labels ──────────────────────────────────────
-        city_labels: List[str] = coords.get(self.province_label, [])
+        city_labels: list[str] = coords.get(self.province_label, [])
         if not city_labels:
             city_labels = [f"city_{c}" for c in range(n_city)]
 
@@ -246,7 +271,7 @@ class TensorLoader(DataLoader):
 # Auto-detect loader
 # ============================================================================
 
-_EXTENSION_MAP: Dict[str, type] = {}
+_EXTENSION_MAP: dict[str, type] = {}
 
 
 def _register(ext: str, loader_cls: type) -> None:
@@ -283,8 +308,7 @@ def _loader_for(path, **kwargs) -> DataLoader:
 
     if ext not in _EXTENSION_MAP:
         raise ValueError(
-            f"Unsupported extension {ext!r}. "
-            f"Supported: {list(_EXTENSION_MAP.keys())}"
+            f"Unsupported extension {ext!r}. " f"Supported: {list(_EXTENSION_MAP.keys())}"
         )
 
     cls = _EXTENSION_MAP[ext]

@@ -4,8 +4,6 @@ Sliding-window generation and city-dimension flattening for city-by-city trainin
 
 from __future__ import annotations
 
-from typing import Optional
-
 import torch
 
 from .containers import WindowedData
@@ -17,7 +15,7 @@ def make_sliding_windows(
     lookback: int,
     horizon: int,
     ahead: int = 0,
-    mark: Optional[torch.Tensor] = None,
+    mark: torch.Tensor | None = None,
 ) -> WindowedData:
     """
     Generate sliding-window forecasting samples.
@@ -43,9 +41,13 @@ def make_sliding_windows(
         (num_samples, horizon, city, mark_dim) or None
     """
     if x.dim() != 3:
-        raise ValueError(f"`x` must be 3D with shape (time, city, input_dim), got {tuple(x.shape)}.")
+        raise ValueError(
+            f"`x` must be 3D with shape (time, city, input_dim), got {tuple(x.shape)}."
+        )
     if y.dim() != 3:
-        raise ValueError(f"`y` must be 3D with shape (time, city, target_dim), got {tuple(y.shape)}.")
+        raise ValueError(
+            f"`y` must be 3D with shape (time, city, target_dim), got {tuple(y.shape)}."
+        )
 
     if x.shape[0] != y.shape[0]:
         raise ValueError(
@@ -58,7 +60,9 @@ def make_sliding_windows(
 
     if mark is not None:
         if mark.dim() != 3:
-            raise ValueError(f"`mark` must be 3D with shape (time, city, mark_dim), got {tuple(mark.shape)}.")
+            raise ValueError(
+                f"`mark` must be 3D with shape (time, city, mark_dim), got {tuple(mark.shape)}."
+            )
         if mark.shape[0] != x.shape[0] or mark.shape[1] != x.shape[1]:
             raise ValueError(
                 f"mark must align with x on time and city dimensions, "
@@ -117,12 +121,13 @@ def make_sliding_windows(
         y_mark=window_y_mark,
     )
 
+
 def flatten_city_windows_for_training(
     window_x: torch.Tensor,
     window_y: torch.Tensor,
-    window_x_mark: Optional[torch.Tensor] = None,
-    window_y_mark: Optional[torch.Tensor] = None,
-) -> tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
+    window_x_mark: torch.Tensor | None = None,
+    window_y_mark: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
     """
     Flatten city dimension into sample dimension for city-by-city training.
 
@@ -183,12 +188,16 @@ def flatten_city_windows_for_training(
     model_target = window_y.permute(2, 0, 1, 3).reshape(city * num_samples, horizon, target_dim)
 
     if window_x_mark is not None:
-        model_x_mark = window_x_mark.permute(2, 0, 1, 3).reshape(city * num_samples, lookback, mark_dim)
+        model_x_mark = window_x_mark.permute(2, 0, 1, 3).reshape(
+            city * num_samples, lookback, mark_dim
+        )
     else:
         model_x_mark = None
 
     if window_y_mark is not None:
-        model_y_mark = window_y_mark.permute(2, 0, 1, 3).reshape(city * num_samples, y_mark_len, y_mark_dim)
+        model_y_mark = window_y_mark.permute(2, 0, 1, 3).reshape(
+            city * num_samples, y_mark_len, y_mark_dim
+        )
     else:
         model_y_mark = None
 

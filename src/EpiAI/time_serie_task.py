@@ -1,30 +1,33 @@
 from __future__ import annotations
 
-# Standard library imports
 import copy
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Union, Literal
+from typing import Any
 
 # Third-party imports
 import numpy as np
 import pandas as pd
 import torch
 
-# Local application imports
-from EpiAI.losses import *
-import EpiAI.models.tabular_models as EpiAI_tabular_models
-import EpiAI.models.torch_models as EpiAI_torch_models
-import EpiAI.models.arima_models as EpiAI_arima_models 
+import EpiAI.models.sklearn_models as tabular_models
+import EpiAI.models.torch_models as torch_models
+import EpiAI.models.ts_models as arima_models
 
-from .train import TrainConfig, fit_model, get_device
+# Standard library imports
+from EpiAI._compat import legacy_keywords
+
+# Local application imports
 from .dataset.time_seris_task_data import SimpleForecastDataModule
+from .train import TrainConfig, fit_model, get_device
 from .utils import predict_forecasts
+
+
+@legacy_keywords(Case_col="case_col", Feature_col="feature_col", Time_col="time_col")
 def train_prediction_model(
     data: pd.DataFrame,
-    Case_col: Union[str, List[str]],
-    Feature_col: Union[str, List[str]],
-    Time_col: str,
-    model_config: Dict[str, Any],
+    case_col: str | list[str],
+    feature_col: str | list[str],
+    time_col: str,
+    model_config: dict[str, Any],
 ):
     """
     该任务基于时间序列数据，单一构建模型进行预测
@@ -82,7 +85,7 @@ def train_prediction_model(
     ------
     ValueError
         - model_config 中缺少 "modelType" 键
-        - modelType 对应的模型名不在 EpiAI_torch_models 或 EpiAI_tabular_models 中
+        - modelType 对应的模型名不在 torch_models 或 tabular_models 中
 
     Notes
     -----
@@ -111,48 +114,48 @@ def train_prediction_model(
     >>> out["result_df"].head()
     """
 
-    model_type = model_config.get("modelType", None)
+    model_type = model_config.get("modelType")
     if model_type is None:
         raise ValueError("model_config['modelType'] is required.")
 
     modelname = f"{model_type}Forecaster"
 
     # ---- Torch 模型 ----
-    if modelname in EpiAI_torch_models.__dict__:
-   
+    if modelname in torch_models.__dict__:
+
         return train_torch_model(
             data=data,
-            Case_col=Case_col,
-            Feature_col=Feature_col,
-            Time_col=Time_col,
+            Case_col=case_col,
+            Feature_col=feature_col,
+            Time_col=time_col,
             model_config=model_config,
         )
 
     # ---- Tabular 模型 ----
-    if modelname in EpiAI_tabular_models.__dict__:
+    if modelname in tabular_models.__dict__:
         return train_tabular_model(
             data=data,
-            Case_col=Case_col,
-            Feature_col=Feature_col,
-            Time_col=Time_col,
+            Case_col=case_col,
+            Feature_col=feature_col,
+            Time_col=time_col,
             model_config=model_config,
         )
 
-    if modelname in EpiAI_arima_models.__dict__:
+    if modelname in arima_models.__dict__:
         return train_arima_model(
             data=data,
-            Case_col=Case_col,
-            Feature_col=Feature_col,
-            Time_col=Time_col,
+            Case_col=case_col,
+            Feature_col=feature_col,
+            Time_col=time_col,
             model_config=model_config,
         )
 
     # ---- 都不匹配 ----
     raise ValueError(
         f"Model {modelname!r} not found. "
-        f"Available torch models: {list(EpiAI_torch_models.__dict__.keys())} | "
-        f"tabular models: {list(EpiAI_tabular_models.__dict__.keys())} | "
-        f"ARIMA models:{list(EpiAI_arima_models.__dict__.keys())} "
+        f"Available torch models: {list(torch_models.__dict__.keys())} | "
+        f"tabular models: {list(tabular_models.__dict__.keys())} | "
+        f"ARIMA models:{list(arima_models.__dict__.keys())} "
     )
 
 
@@ -186,10 +189,7 @@ def _evaluate_prediction_metrics(
             continue
 
         for split_name in ["All", "Train", "Val", "Test"]:
-            if split_name == "All":
-                sub = df.copy()
-            else:
-                sub = df[df["Type"] == split_name].copy()
+            sub = df.copy() if split_name == "All" else df[df["Type"] == split_name].copy()
 
             valid = sub[[target, pred_col]].dropna()
 
@@ -214,19 +214,17 @@ def _evaluate_prediction_metrics(
             error = y_pred - y_true
 
             mae = np.mean(np.abs(error))
-            rmse = np.sqrt(np.mean(error ** 2))
+            rmse = np.sqrt(np.mean(error**2))
 
             # --- MAPE ---
             nonzero_mask = y_true != 0
             if nonzero_mask.sum() > 0:
-                mape = np.mean(
-                    np.abs(error[nonzero_mask] / y_true[nonzero_mask])
-                ) * 100
+                mape = np.mean(np.abs(error[nonzero_mask] / y_true[nonzero_mask])) * 100
             else:
                 mape = np.nan
 
             # --- R² (R-squared) ---
-            ss_res = np.sum(error ** 2)
+            ss_res = np.sum(error**2)
             ss_tot = np.sum((y_true - np.mean(y_true)) ** 2)
             r2 = 1 - (ss_res / ss_tot) if ss_tot != 0 else np.nan
 
@@ -252,13 +250,10 @@ def _evaluate_prediction_metrics(
     return pd.DataFrame(rows)
 
 
-
-
-
 def _fill_prediction_features(
     df: pd.DataFrame,
     feature_cols: list[str],
-    fillna_method: Optional[str],
+    fillna_method: str | None,
 ) -> pd.DataFrame:
     """
     预测阶段使用和训练阶段一致的缺失值处理。
@@ -282,20 +277,18 @@ def _fill_prediction_features(
         pass
 
     else:
-        raise ValueError(
-            "fillna_method must be one of: 'zero', 'ffill', 'mean', 'drop', None."
-        )
+        raise ValueError("fillna_method must be one of: 'zero', 'ffill', 'mean', 'drop', None.")
 
     return df
 
 
-
+@legacy_keywords(Case_col="case_col", Feature_col="feature_col", Time_col="time_col")
 def train_torch_model(
     data: pd.DataFrame,
-    Case_col: Union[str, List[str]],
-    Feature_col: Union[str, List[str]],
-    Time_col: str,
-    model_config: Dict[str, Any],
+    case_col: str | list[str],
+    feature_col: str | list[str],
+    time_col: str,
+    model_config: dict[str, Any],
 ):
     """
     Train a torch forecasting model and return predictions.
@@ -353,18 +346,12 @@ def train_torch_model(
     # ============================================================
     # 1. Normalize column inputs
     # ============================================================
-    if isinstance(Case_col, str):
-        target_feature_names = [Case_col]
-    else:
-        target_feature_names = list(Case_col)
+    target_feature_names = [case_col] if isinstance(case_col, str) else list(case_col)
 
-    if isinstance(Feature_col, str):
-        used_features = [Feature_col]
-    else:
-        used_features = list(Feature_col)
+    used_features = [feature_col] if isinstance(feature_col, str) else list(feature_col)
 
-    if Time_col not in data.columns:
-        raise ValueError(f"Time_col={Time_col!r} not found in data.columns.")
+    if time_col not in data.columns:
+        raise ValueError(f"Time_col={time_col!r} not found in data.columns.")
 
     missing_targets = [c for c in target_feature_names if c not in data.columns]
     if missing_targets:
@@ -375,11 +362,11 @@ def train_torch_model(
         raise ValueError(f"Feature columns not found in data: {missing_features}")
 
     # 去重，避免 target 和 feature 有重叠时重复选列
-    selected_cols = list(dict.fromkeys([Time_col] + target_feature_names + used_features))
+    selected_cols = list(dict.fromkeys([time_col] + target_feature_names + used_features))
 
     data = data[selected_cols].copy().dropna()
-    data[Time_col] = pd.to_datetime(data[Time_col])
-    data = data.sort_values(Time_col).reset_index(drop=True)
+    data[time_col] = pd.to_datetime(data[time_col])
+    data = data.sort_values(time_col).reset_index(drop=True)
 
     # ============================================================
     # 2. Resolve model config
@@ -399,29 +386,29 @@ def train_torch_model(
     # ============================================================
     # 3. Defaults
     # ============================================================
-    training_config_default = dict(
-        max_epochs=100,
-        lr=1e-3,
-        weight_decay=1e-6,
-        grad_clip_val=1.0,
-        patience=10,
-        min_delta=0.0,
-        monitor="val_loss",
-        monitor_mode="min",
-        use_scheduler=False,
-        scheduler_patience=5,
-        scheduler_factor=0.5,
-        save_best_path=None,
-        print_every_epoch=True,
-    )
+    training_config_default = {
+        "max_epochs": 100,
+        "lr": 1e-3,
+        "weight_decay": 1e-6,
+        "grad_clip_val": 1.0,
+        "patience": 10,
+        "min_delta": 0.0,
+        "monitor": "val_loss",
+        "monitor_mode": "min",
+        "use_scheduler": False,
+        "scheduler_patience": 5,
+        "scheduler_factor": 0.5,
+        "save_best_path": None,
+        "print_every_epoch": True,
+    }
 
-    data_config_default = dict(
-        train_val_test_ratio=(6, 2, 2),
-        fillna_method="zero",
-        normalize_x=True,
-        normalize_y=True,
-        ahead=0,
-    )
+    data_config_default = {
+        "train_val_test_ratio": (6, 2, 2),
+        "fillna_method": "zero",
+        "normalize_x": True,
+        "normalize_y": True,
+        "ahead": 0,
+    }
 
     training_config = {**training_config_default, **training_config_user}
 
@@ -459,11 +446,7 @@ def train_torch_model(
         "ahead",
     }
 
-    train_config_kwargs = {
-        k: v
-        for k, v in training_config.items()
-        if k not in extra_data_keys
-    }
+    train_config_kwargs = {k: v for k, v in training_config.items() if k not in extra_data_keys}
 
     # ============================================================
     # 4. Resolve model params
@@ -489,7 +472,7 @@ def train_torch_model(
         ahead=ahead,
         normalize_x=normalize_x,
         normalize_y=normalize_y,
-        time_col=Time_col,
+        time_col=time_col,
         city_col=None,
         city=None,
         fillna_method=fillna_method,
@@ -502,12 +485,10 @@ def train_torch_model(
     # ============================================================
     # 6. Build model
     # ============================================================
-    if modelname not in EpiAI_torch_models.__dict__:
-        raise ValueError(
-            f"Model {modelname!r} not found in EpiAI_torch_models."
-        )
+    if modelname not in torch_models.__dict__:
+        raise ValueError(f"Model {modelname!r} not found in torch_models.")
 
-    model = EpiAI_torch_models.__dict__[modelname](
+    model = torch_models.__dict__[modelname](
         lookback=lookback,
         horizon=horizon,
         input_dim=input_dim,
@@ -534,14 +515,14 @@ def train_torch_model(
     # 8. Prepare prediction input
     # ============================================================
     # 这里要保证预测时的缺失值处理和训练时一致
-    pred_data = data[[Time_col] + used_features].copy()
+    pred_data = data[[time_col] + used_features].copy()
     pred_data = _fill_prediction_features(
         df=pred_data,
         feature_cols=used_features,
         fillna_method=fillna_method,
     )
 
-    pred_data = pred_data.set_index(Time_col)
+    pred_data = pred_data.set_index(time_col)
 
     # ============================================================
     # 9. Predict
@@ -562,7 +543,7 @@ def train_torch_model(
     # 10. Merge prediction back to original data
     # ============================================================
     merged_df = data.copy()
-    merged_df = merged_df.set_index(Time_col)
+    merged_df = merged_df.set_index(time_col)
 
     merged_df = merged_df.join(result_df, how="left")
 
@@ -595,14 +576,13 @@ def train_torch_model(
     }
 
 
-
-
+@legacy_keywords(Case_col="case_col", Feature_col="feature_col", Time_col="time_col")
 def train_tabular_model(
     data: pd.DataFrame,
-    Case_col: Union[str, List[str]],
-    Feature_col: Union[str, List[str]],
-    Time_col: str,
-    model_config: Dict[str, Any],
+    case_col: str | list[str],
+    feature_col: str | list[str],
+    time_col: str,
+    model_config: dict[str, Any],
 ):
     """
     Train a non-torch / tabular forecasting model, such as XGB-style model.
@@ -659,18 +639,12 @@ def train_tabular_model(
     # ============================================================
     # 1. Normalize column inputs
     # ============================================================
-    if isinstance(Case_col, str):
-        target_feature_names = [Case_col]
-    else:
-        target_feature_names = list(Case_col)
+    target_feature_names = [case_col] if isinstance(case_col, str) else list(case_col)
 
-    if isinstance(Feature_col, str):
-        used_features = [Feature_col]
-    else:
-        used_features = list(Feature_col)
+    used_features = [feature_col] if isinstance(feature_col, str) else list(feature_col)
 
-    if Time_col not in data.columns:
-        raise ValueError(f"Time_col={Time_col!r} not found in data.columns.")
+    if time_col not in data.columns:
+        raise ValueError(f"Time_col={time_col!r} not found in data.columns.")
 
     missing_targets = [c for c in target_feature_names if c not in data.columns]
     if missing_targets:
@@ -680,13 +654,11 @@ def train_tabular_model(
     if missing_features:
         raise ValueError(f"Feature columns not found in data: {missing_features}")
 
-    selected_cols = list(
-        dict.fromkeys([Time_col] + target_feature_names + used_features)
-    )
+    selected_cols = list(dict.fromkeys([time_col] + target_feature_names + used_features))
 
     data = data[selected_cols].copy()
-    data[Time_col] = pd.to_datetime(data[Time_col])
-    data = data.sort_values(Time_col).reset_index(drop=True)
+    data[time_col] = pd.to_datetime(data[time_col])
+    data = data.sort_values(time_col).reset_index(drop=True)
 
     # ============================================================
     # 2. Resolve model config
@@ -703,15 +675,15 @@ def train_tabular_model(
     # ============================================================
     # 3. Defaults
     # ============================================================
-    training_config_default = dict(
-        train_val_test_ratio=(6, 2, 2),
-        fillna_method="zero",
-        normalize_x=True,
-        normalize_y=True,
-        ahead=0,
-        use_val=True,
-        fit_verbose=False,
-    )
+    training_config_default = {
+        "train_val_test_ratio": (6, 2, 2),
+        "fillna_method": "zero",
+        "normalize_x": True,
+        "normalize_y": True,
+        "ahead": 0,
+        "use_val": True,
+        "fit_verbose": False,
+    }
 
     training_config = {
         **training_config_default,
@@ -744,20 +716,15 @@ def train_tabular_model(
         target_feature_names=target_feature_names,
         input_feature_mode="explicit",
         input_feature_names=used_features,
-
         train_val_test_ratio=train_val_test_ratio,
-
         lookback=lookback,
         horizon=horizon,
         ahead=ahead,
-
         normalize_x=normalize_x,
         normalize_y=normalize_y,
-
-        time_col=Time_col,
+        time_col=time_col,
         city_col=None,
         city=None,
-
         fillna_method=fillna_method,
         batch_size=batch_size,
         train_shuffle=False,
@@ -768,12 +735,10 @@ def train_tabular_model(
     # ============================================================
     # 6. Build tabular model
     # ============================================================
-    if modelname not in EpiAI_tabular_models.__dict__:
-        raise ValueError(
-            f"Model {modelname!r} not found in EpiAI_tabular_models."
-        )
+    if modelname not in tabular_models.__dict__:
+        raise ValueError(f"Model {modelname!r} not found in tabular_models.")
 
-    model = EpiAI_tabular_models.__dict__[modelname](
+    model = tabular_models.__dict__[modelname](
         lookback=lookback,
         horizon=horizon,
         input_dim=input_dim,
@@ -815,7 +780,7 @@ def train_tabular_model(
     # ============================================================
     # 9. Prepare prediction input
     # ============================================================
-    pred_data = data[[Time_col] + used_features].copy()
+    pred_data = data[[time_col] + used_features].copy()
 
     pred_data = _fill_prediction_features(
         df=pred_data,
@@ -823,7 +788,7 @@ def train_tabular_model(
         fillna_method=fillna_method,
     )
 
-    pred_data = pred_data.set_index(Time_col)
+    pred_data = pred_data.set_index(time_col)
 
     # ============================================================
     # 10. Predict
@@ -833,15 +798,11 @@ def train_tabular_model(
         data=pred_data[used_features],
         input_feature_names=used_features,
         target_feature_names=target_feature_names,
-
         horizon=horizon,
         lookback=lookback,
-
         device="cpu",
-
         target_normalizer=datamodule.bundle.y_scaler,
         input_normalizer=datamodule.bundle.x_scaler,
-
         # 如果你的 predict_forecasts 支持这个参数，
         # 且你的 XGB wrapper 接收 torch.Tensor：
         # non_torch_input_type="torch",
@@ -851,7 +812,7 @@ def train_tabular_model(
     # 11. Merge prediction back to original data
     # ============================================================
     merged_df = data.copy()
-    merged_df = merged_df.set_index(Time_col)
+    merged_df = merged_df.set_index(time_col)
 
     merged_df = merged_df.join(result_df, how="left")
 
@@ -884,15 +845,13 @@ def train_tabular_model(
     }
 
 
-
-
-
+@legacy_keywords(Case_col="case_col", Feature_col="feature_col", Time_col="time_col")
 def train_arima_model(
     data: pd.DataFrame,
-    Case_col: Union[str, List[str]],
-    Feature_col: Union[str, List[str]],
-    Time_col: str,
-    model_config: Dict[str, Any],
+    case_col: str | list[str],
+    feature_col: str | list[str],
+    time_col: str,
+    model_config: dict[str, Any],
 ):
     """
     Train ARIMA/SARIMAX model with rolling-origin prediction.
@@ -909,18 +868,12 @@ def train_arima_model(
     # ============================================================
     model_config = copy.deepcopy(model_config)
 
-    if isinstance(Case_col, str):
-        target_feature_names = [Case_col]
-    else:
-        target_feature_names = list(Case_col)
+    target_feature_names = [case_col] if isinstance(case_col, str) else list(case_col)
 
-    if isinstance(Feature_col, str):
-        used_features = [Feature_col]
-    else:
-        used_features = list(Feature_col)
+    used_features = [feature_col] if isinstance(feature_col, str) else list(feature_col)
 
-    if Time_col not in data.columns:
-        raise ValueError(f"Time_col={Time_col!r} not found in data.columns.")
+    if time_col not in data.columns:
+        raise ValueError(f"Time_col={time_col!r} not found in data.columns.")
 
     missing_targets = [c for c in target_feature_names if c not in data.columns]
     if missing_targets:
@@ -952,10 +905,10 @@ def train_arima_model(
     # ============================================================
     # 3. Defaults
     # ============================================================
-    training_config_default = dict(
-        train_val_test_ratio=(8, 0, 2),
-        fillna_method="zero",
-    )
+    training_config_default = {
+        "train_val_test_ratio": (8, 0, 2),
+        "fillna_method": "zero",
+    }
 
     training_config = {**training_config_default, **training_config_user}
 
@@ -971,13 +924,11 @@ def train_arima_model(
     # ============================================================
     # 5. Prepare data (完整序列，不切滑窗)
     # ============================================================
-    selected_cols = list(
-        dict.fromkeys([Time_col] + target_feature_names + used_features)
-    )
+    selected_cols = list(dict.fromkeys([time_col] + target_feature_names + used_features))
 
     data = data[selected_cols].copy()
-    data[Time_col] = pd.to_datetime(data[Time_col])
-    data = data.sort_values(Time_col).reset_index(drop=True)
+    data[time_col] = pd.to_datetime(data[time_col])
+    data = data.sort_values(time_col).reset_index(drop=True)
 
     # 缺失值填充
     if fillna_method == "zero":
@@ -990,9 +941,8 @@ def train_arima_model(
     # 按时间顺序分成 train / test（val 只是占位符，不实际使用）
     total_len = len(data)
     train_ratio, _, test_ratio = train_val_test_ratio  # 只取第三个值
-    total_ratio = train_ratio  + test_ratio
+    total_ratio = train_ratio + test_ratio
     test_len = int(total_len * test_ratio / total_ratio)
-
 
     train_end = total_len - test_len
 
@@ -1003,33 +953,32 @@ def train_arima_model(
     y_test = test_data[target_col].values.astype(float)
 
     # ARIMAX: 如果 used_features 不包含 target 列，则作为外生变量
-    X_features = [c for c in used_features if c != target_col]
-    X_train = train_data[X_features].values.astype(float) if X_features else None
-    X_test = test_data[X_features].values.astype(float) if X_features else None
+    x_features = [c for c in used_features if c != target_col]
+    x_train = train_data[x_features].values.astype(float) if x_features else None
+    x_test = test_data[x_features].values.astype(float) if x_features else None
     # ============================================================
     # 6. Build and fit model
     # ============================================================
     # 将 rolling_window_size 显式传给构造函数
     if rolling_window_size is not None:
         params["rolling_window_size"] = rolling_window_size
-    
-    if modelname not in EpiAI_arima_models.__dict__:         # ← 新增校验
+
+    if modelname not in arima_models.__dict__:  # ← 新增校验
         raise ValueError(
-            f"Model {modelname!r} not found in EpiAI_arima_models. "
-            f"Available models: {list(EpiAI_arima_models.__dict__.keys())}"
+            f"Model {modelname!r} not found in arima_models. "
+            f"Available models: {list(arima_models.__dict__.keys())}"
         )
 
-    model = EpiAI_arima_models.__dict__[modelname](
+    model = arima_models.__dict__[modelname](
         horizon=horizon,
         **params,
     )
 
-
-    model.fit(y_train, X_train=X_train)
+    model.fit(y_train, X_train=x_train)
     # ============================================================
     # 7. Predict (rolling-origin on test)
     # ============================================================
-    pred_df = model.predict(y_test, X_test=X_test, return_df=True)
+    pred_df = model.predict(y_test, X_test=x_test, return_df=True)
 
     eval_data = test_data.copy()
     eval_data = eval_data.reset_index(drop=True)
@@ -1041,14 +990,13 @@ def train_arima_model(
     merged_df = data.copy()
 
     # 将预测结果合并到原始时间索引
-    time_map = dict(zip(eval_data[Time_col], eval_data[f"prediction_{target_col}"]))
-    merged_df[f"prediction_{target_col}"] = merged_df[Time_col].map(time_map)
+    time_map = dict(zip(eval_data[time_col], eval_data[f"prediction_{target_col}"], strict=False))
+    merged_df[f"prediction_{target_col}"] = merged_df[time_col].map(time_map)
 
     # 标记 Train / Test（全部都是 Train，不标注 Val）
     merged_df["Type"] = None
     merged_df.loc[merged_df.index < train_end, "Type"] = "Train"
     merged_df.loc[merged_df.index >= train_end, "Type"] = "Test"
-
 
     # ============================================================
     # 9. Evaluate metrics
@@ -1064,4 +1012,3 @@ def train_arima_model(
         "metrics_df": metrics_df,
         "datamodule": None,  # ARIMA 不使用 DataModule
     }
-

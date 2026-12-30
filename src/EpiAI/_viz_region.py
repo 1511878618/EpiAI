@@ -1,32 +1,42 @@
 """Regional and training diagnostics shared by EpiAI.viz and BacktestResult."""
 
-from collections.abc import Mapping
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from ._viz_data import SCHEME, select, scheme_label, scores
+from ._viz_data import SCHEME, scheme_label, scores, select
 from ._viz_style import COLORS, axes, color_cycle, label
 
 
 def _history(source, key, model, group, mode, entity):
     if hasattr(source, "histories"):
         histories = source.histories
-        keys = [k for k in histories if (key is None or k == key)
-                and all(want is None or want == value
-                        for want, value in zip((model, group, mode, entity), k))]
+        keys = [
+            k
+            for k in histories
+            if (key is None or k == key)
+            and all(
+                want is None or want == value
+                for want, value in zip((model, group, mode, entity), k, strict=False)
+            )
+        ]
         if len(keys) != 1:
-            raise ValueError("Select one training history with key=(model, group, mode, entity). "
-                             f"Available keys: {list(histories)[:8]}. "
-                             "Only in-memory runs with recorded losses provide histories.")
+            raise ValueError(
+                "Select one training history with key=(model, group, mode, entity). "
+                f"Available keys: {list(histories)[:8]}. "
+                "Only in-memory runs with recorded losses provide histories."
+            )
         key = keys[0]
         source = histories[key]
     elif hasattr(source, "history"):
         source = source.history
     if not isinstance(source, (pd.DataFrame, Mapping)):
-        raise ValueError("No training losses. Pass a history table or a fitted model's TrainResult.")
+        raise ValueError(
+            "No training losses. Pass a history table or a fitted model's TrainResult."
+        )
     frame = pd.DataFrame(source).copy()
     if frame.empty or "train_loss" not in frame:
         raise ValueError("Training history must contain train_loss.")
@@ -35,7 +45,7 @@ def _history(source, key, model, group, mode, entity):
     elif frame.index.name == "epoch":
         epochs = frame.index.to_numpy(dtype=float)
     else:
-        epochs = np.arange(1, len(frame)+1)
+        epochs = np.arange(1, len(frame) + 1)
     if not np.isfinite(epochs).all() or (np.diff(epochs) <= 0).any():
         raise ValueError("Epochs must be finite and strictly increasing.")
     losses = {}
@@ -50,8 +60,21 @@ def _history(source, key, model, group, mode, entity):
     return key, epochs, losses
 
 
-def plot_learning_curve(history, *, key=None, model=None, group=None, mode=None, entity=None,
-                        ax=None, style="paper", lang="auto", width=None, title=None, palette=None):
+def plot_learning_curve(
+    history,
+    *,
+    key=None,
+    model=None,
+    group=None,
+    mode=None,
+    entity=None,
+    ax=None,
+    style="paper",
+    lang="auto",
+    width=None,
+    title=None,
+    palette=None,
+):
     """Plot training and available validation losses, marking the earliest minimum.
 
     Accept a TrainResult, a mapping or a DataFrame with train_loss, optional
@@ -66,15 +89,29 @@ def plot_learning_curve(history, *, key=None, model=None, group=None, mode=None,
     with axes(ax, style=style, lang=lang, width=width, figsize=(6, 3.2)) as (ax, zh):
         labels = [label(zh, "训练", "Training"), label(zh, "验证", "Validation")]
         for i, values in enumerate(losses.values()):
-            ax.plot(epochs, values, ("-", "--")[i], color=cycle[i % len(cycle)],
-                    marker=("o", "s")[i] if len(epochs) < 40 else None,
-                    markersize=3, label=labels[i])
+            ax.plot(
+                epochs,
+                values,
+                ("-", "--")[i],
+                color=cycle[i % len(cycle)],
+                marker=("o", "s")[i] if len(epochs) < 40 else None,
+                markersize=3,
+                label=labels[i],
+            )
         if "val_loss" in losses:
             v = losses["val_loss"]
             k = np.nanargmin(v)
-            ax.scatter(epochs[k], v[k], s=43, marker="D", zorder=4, edgecolor="black",
-                       linewidth=.65, facecolor=cycle[2 % len(cycle)] if palette else COLORS["gold"],
-                       label=label(zh, f"验证最优轮次 {epochs[k]:g}", f"Best validation at {epochs[k]:g}"))
+            ax.scatter(
+                epochs[k],
+                v[k],
+                s=43,
+                marker="D",
+                zorder=4,
+                edgecolor="black",
+                linewidth=0.65,
+                facecolor=cycle[2 % len(cycle)] if palette else COLORS["gold"],
+                label=label(zh, f"验证最优轮次 {epochs[k]:g}", f"Best validation at {epochs[k]:g}"),
+            )
         if title is None:
             title = label(zh, "训练与验证损失" if len(losses) > 1 else "训练损失", "Loss by epoch")
             if key is not None:
@@ -89,11 +126,16 @@ def plot_learning_curve(history, *, key=None, model=None, group=None, mode=None,
 
 
 def _metric_label(metric, unit, zh):
-    name = {"mae": "MAE", "rmse": "RMSE", "smape": "sMAPE", "r": "Pearson r",
-            "baseline_mae": label(zh, "基线 MAE", "Baseline MAE"),
-            "prediction": label(zh, "预测值", "Prediction"),
-            "gain": label(zh, "MAE 减少量", "MAE reduction"),
-            "gain_pct": label(zh, "MAE 降幅", "MAE reduction")}
+    name = {
+        "mae": "MAE",
+        "rmse": "RMSE",
+        "smape": "sMAPE",
+        "r": "Pearson r",
+        "baseline_mae": label(zh, "基线 MAE", "Baseline MAE"),
+        "prediction": label(zh, "预测值", "Prediction"),
+        "gain": label(zh, "MAE 减少量", "MAE reduction"),
+        "gain_pct": label(zh, "MAE 降幅", "MAE reduction"),
+    }
     if metric not in name:
         raise ValueError(f"Unknown metric {metric!r}. Choose from {list(name)}")
     if metric in ("smape", "gain_pct"):
@@ -128,11 +170,11 @@ def _scale(values, metric, palette):
 
 def _text_color(rgba):
     r, g, b = rgba[:3]
-    return "black" if .299*r + .587*g + .114*b > .52 else "white"
+    return "black" if 0.299 * r + 0.587 * g + 0.114 * b > 0.52 else "white"
 
 
 def _colorbar(ax, artist, metric, limit, caption):
-    bar = ax.figure.colorbar(artist, ax=ax, shrink=.83, pad=.035)
+    bar = ax.figure.colorbar(artist, ax=ax, shrink=0.83, pad=0.035)
     bar.set_label(caption)
     if limit == 0 and metric != "r":
         bar.set_ticks([0])
@@ -148,14 +190,33 @@ def _require_one(df):
 def _regional_scores(df, metric):
     table = scores(df)
     if metric not in table or metric in SCHEME + ["entity", "step", "target", "n"]:
-        raise ValueError(f"Unavailable metric {metric!r}. Check the metric name and seasonal baseline.")
+        raise ValueError(
+            f"Unavailable metric {metric!r}. Check the metric name and seasonal baseline."
+        )
     return table
 
 
-def plot_heatmap(result, *, entity=None, target=None, group=None, models=None, mode=None,
-                 step=None, metric="mae", rows="auto", columns="scheme", annotate=None,
-                 unit=None, ax=None, style="paper", lang="auto", width=None, title=None,
-                 palette=None):
+def plot_heatmap(
+    result,
+    *,
+    entity=None,
+    target=None,
+    group=None,
+    models=None,
+    mode=None,
+    step=None,
+    metric="mae",
+    rows="auto",
+    columns="scheme",
+    annotate=None,
+    unit=None,
+    ax=None,
+    style="paper",
+    lang="auto",
+    width=None,
+    title=None,
+    palette=None,
+):
     """Show entity × scheme, entity × step, or scheme × step scores.
 
     With columns='step', a single selected entity gives scheme rows. For
@@ -163,7 +224,9 @@ def plot_heatmap(result, *, entity=None, target=None, group=None, models=None, m
     entities equally. With columns='scheme' each lead has equal weight.
     Empty cells are masked. Pass annotate=True for labels on dense grids.
     """
-    df = select(result, entity=entity, target=target, group=group, models=models, mode=mode, step=step)
+    df = select(
+        result, entity=entity, target=target, group=group, models=models, mode=mode, step=step
+    )
     if rows == "auto":
         rows = "scheme" if columns == "step" and df.entity.nunique() == 1 else "entity"
     if (rows, columns) not in (("entity", "scheme"), ("entity", "step"), ("scheme", "step")):
@@ -185,23 +248,47 @@ def plot_heatmap(result, *, entity=None, target=None, group=None, models=None, m
     nr, nc = values.shape
     if annotate is None:
         annotate = nr * nc <= 140 and nc <= 10
-    with axes(ax, style=style, lang=lang, width=width,
-              figsize=(max(5, nc*.62+2), max(2.5, nr*.25+1.45))) as (ax, zh):
+    with axes(
+        ax,
+        style=style,
+        lang=lang,
+        width=width,
+        figsize=(max(5, nc * 0.62 + 2), max(2.5, nr * 0.25 + 1.45)),
+    ) as (ax, zh):
         caption = _metric_label(metric, unit, zh)
-        im = ax.imshow(np.ma.masked_invalid(values), aspect="auto", interpolation="nearest",
-                       cmap=cmap, norm=norm)
+        im = ax.imshow(
+            np.ma.masked_invalid(values),
+            aspect="auto",
+            interpolation="nearest",
+            cmap=cmap,
+            norm=norm,
+        )
         ax.grid(False)
         ax.set_yticks(range(nr), [str(v) for v in mat.index])
         rotate = columns == "scheme" and (nc > 4 or max(map(len, mat.columns)) > 10)
-        ax.set_xticks(range(nc), [str(v) for v in mat.columns],
-                      rotation=40 if rotate else 0, ha="right" if rotate else "center")
+        ax.set_xticks(
+            range(nc),
+            [str(v) for v in mat.columns],
+            rotation=40 if rotate else 0,
+            ha="right" if rotate else "center",
+        )
         if annotate:
             for pos, v in np.ndenumerate(values):
-                ax.text(pos[1], pos[0], f"{v:.2f}" if np.isfinite(v) else "—",
-                        ha="center", va="center", color=_text_color(cmap(norm(v))), fontsize="small")
+                ax.text(
+                    pos[1],
+                    pos[0],
+                    f"{v:.2f}" if np.isfinite(v) else "—",
+                    ha="center",
+                    va="center",
+                    color=_text_color(cmap(norm(v))),
+                    fontsize="small",
+                )
         if title is None:
-            title = label(zh, "分地区比较" if rows == "entity" else "模型比较",
-                          "Regional comparison" if rows == "entity" else "Model comparison")
+            title = label(
+                zh,
+                "分地区比较" if rows == "entity" else "模型比较",
+                "Regional comparison" if rows == "entity" else "Model comparison",
+            )
             if subtitle:
                 title += " · " + subtitle
             if step is not None:
@@ -218,7 +305,7 @@ def _ring(points, outer):
     xy = [(float(p[0]), float(p[1])) for p in points]
     if len(xy) < 4 or xy[0] != xy[-1] or not all(np.isfinite(v) for p in xy for v in p):
         raise ValueError("每个环至少需要四个有效坐标点，且首尾相同")
-    area2 = sum(a*d - b*c for (a, b), (c, d) in zip(xy, xy[1:]))
+    area2 = sum(a * d - b * c for (a, b), (c, d) in zip(xy, xy[1:], strict=False))
     if not area2:
         raise ValueError("发现面积为零的环，请核对边界文件")
     return xy if (area2 > 0) == outer else xy[::-1]
@@ -231,10 +318,13 @@ def _label_position(rings):
     best = (0, None)
     for fraction in (0.5, 0.35, 0.65, 0.2, 0.8):
         y = low + fraction * (high - low)
-        xs = sorted(x1 + (y-y1)*(x2-x1)/(y2-y1)
-                    for ring in rings for (x1, y1), (x2, y2) in zip(ring, ring[1:])
-                    if (y1 > y) != (y2 > y))
-        for left, right in zip(xs[::2], xs[1::2]):
+        xs = sorted(
+            x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            for ring in rings
+            for (x1, y1), (x2, y2) in zip(ring, ring[1:], strict=False)
+            if (y1 > y) != (y2 > y)
+        )
+        for left, right in zip(xs[::2], xs[1::2], strict=False):
             if right - left > best[0]:
                 best = (right - left, ((left + right) / 2, y))
     return best
@@ -245,24 +335,37 @@ def _boundaries(boundary, region_col, demo):
         data = boundary
     else:
         data = json.loads(Path(boundary).read_text(encoding="utf-8-sig"))
-    if (not isinstance(data, Mapping) or data.get("type") != "FeatureCollection"
-            or not isinstance(data.get("features"), list) or not data["features"]):
+    if (
+        not isinstance(data, Mapping)
+        or data.get("type") != "FeatureCollection"
+        or not isinstance(data.get("features"), list)
+        or not data["features"]
+    ):
         raise ValueError("Expected a non-empty GeoJSON FeatureCollection.")
     if data.get("epiai_demo") and not demo:
         raise ValueError("Synthetic boundaries require demo=True.")
     shapes = {}
     for feat in data["features"]:
-        if (not isinstance(feat, Mapping) or feat.get("type") != "Feature"
-                or not isinstance(feat.get("properties"), Mapping)
-                or not isinstance(feat.get("geometry"), Mapping)):
+        if (
+            not isinstance(feat, Mapping)
+            or feat.get("type") != "Feature"
+            or not isinstance(feat.get("properties"), Mapping)
+            or not isinstance(feat.get("geometry"), Mapping)
+        ):
             raise ValueError("Each GeoJSON feature needs properties and a geometry.")
         code = feat["properties"].get(region_col)
         if not isinstance(code, str) or not code.strip() or code in shapes:
-            raise ValueError(f"Missing, non-text or duplicate {region_col}: {code!r}. Preserve leading zeros.")
+            raise ValueError(
+                f"Missing, non-text or duplicate {region_col}: {code!r}. Preserve leading zeros."
+            )
         geom = feat["geometry"]
         kind = geom.get("type")
         coords = geom.get("coordinates")
-        if kind not in ("Polygon", "MultiPolygon") or not isinstance(coords, (list, tuple)) or not coords:
+        if (
+            kind not in ("Polygon", "MultiPolygon")
+            or not isinstance(coords, (list, tuple))
+            or not coords
+        ):
             raise ValueError(f"{code}: expected a Polygon or MultiPolygon.")
         polygons = [coords] if kind == "Polygon" else coords
         shapes[code] = []
@@ -287,23 +390,48 @@ def _draw_shapes(ax, values, shapes, scale, annotate):
         position, width = None, 0
         for rings in polygons:
             shape = MplPath.make_compound_path(*(MplPath(r, closed=True) for r in rings))
-            ax.add_patch(PathPatch(shape, facecolor=color, edgecolor="#5a5a5a", lw=.55))
+            ax.add_patch(PathPatch(shape, facecolor=color, edgecolor="#5a5a5a", lw=0.55))
             if annotate and np.isfinite(v):
                 w, point = _label_position(rings)
                 if w > width:
                     position, width = point, w
         if position is not None:
-            ax.text(*position, code, ha="center", va="center", fontsize="small",
-                    color=_text_color(color))
+            ax.text(
+                *position,
+                code,
+                ha="center",
+                va="center",
+                fontsize="small",
+                color=_text_color(color),
+            )
     ax.autoscale_view()
     ax.set_aspect("equal")
     ax.set_axis_off()
 
 
-def plot_map(result, boundary=None, *, entity=None, target=None, group=None, models=None,
-             mode=None, step=None, metric="mae", region_col="region_id", demo=False,
-             target_time=None, annotate=None, unit=None, ax=None, style="paper",
-             lang="auto", width=None, title=None, palette=None):
+def plot_map(
+    result,
+    boundary=None,
+    *,
+    entity=None,
+    target=None,
+    group=None,
+    models=None,
+    mode=None,
+    step=None,
+    metric="mae",
+    region_col="region_id",
+    demo=False,
+    target_time=None,
+    annotate=None,
+    unit=None,
+    ax=None,
+    style="paper",
+    lang="auto",
+    width=None,
+    title=None,
+    palette=None,
+):
     """Plot a GeoJSON choropleth, or regional dots when no boundary is available.
 
     Select one scheme. Metrics average available step scores equally. Set
@@ -315,8 +443,9 @@ def plot_map(result, boundary=None, *, entity=None, target=None, group=None, mod
     """
     from matplotlib.cm import ScalarMappable
 
-    df = select(result, entity=entity, target=target, group=group, models=models, mode=mode,
-                step=step)
+    df = select(
+        result, entity=entity, target=target, group=group, models=models, mode=mode, step=step
+    )
     name = _require_one(df)
     metric = metric.lower()
     if metric == "prediction":
@@ -349,7 +478,7 @@ def plot_map(result, boundary=None, *, entity=None, target=None, group=None, mod
         missing = set(values.index) - set(shapes)
         if missing:
             raise ValueError(f"Missing boundaries for {sorted(missing)[:10]}. Check text codes.")
-    height = 4 if shapes else max(2.7, 1.3 + .25*len(values))
+    height = 4 if shapes else max(2.7, 1.3 + 0.25 * len(values))
     with axes(ax, style=style, lang=lang, width=width, figsize=(5.5, height)) as (ax, zh):
         caption = _metric_label(metric, unit, zh)
         if title is None:
@@ -367,19 +496,30 @@ def plot_map(result, boundary=None, *, entity=None, target=None, group=None, mod
             ax.invert_yaxis()
             ax.set_xlabel(caption)
             for i in np.flatnonzero(v.isna()):
-                ax.text(.5, i, "—", transform=ax.get_yaxis_transform(), ha="center")
+                ax.text(0.5, i, "—", transform=ax.get_yaxis_transform(), ha="center")
         else:
             cmap, norm, limit = _scale(values.to_numpy(dtype=float), metric, palette)
             scale = ScalarMappable(norm=norm, cmap=cmap)
-            _draw_shapes(ax, values, shapes, scale, len(shapes) <= 15 if annotate is None else annotate)
+            _draw_shapes(
+                ax, values, shapes, scale, len(shapes) <= 15 if annotate is None else annotate
+            )
             _colorbar(ax, scale, metric, limit, caption)
             if demo:
-                notes.append(label(zh, "合成方块，无地理含义", "Synthetic tiles, not geographic boundaries"))
+                notes.append(
+                    label(zh, "合成方块，无地理含义", "Synthetic tiles, not geographic boundaries")
+                )
             if len(shapes) > len(values) or values.isna().any():
                 notes.append(label(zh, "灰色表示无数据", "Grey indicates no data"))
         if notes:
-            ax.annotate(" · ".join(notes), (.5, 0), xycoords="axes fraction",
-                        xytext=(0, -4 if shapes else -34), textcoords="offset points",
-                        ha="center", va="top", fontsize="small")
+            ax.annotate(
+                " · ".join(notes),
+                (0.5, 0),
+                xycoords="axes fraction",
+                xytext=(0, -4 if shapes else -34),
+                textcoords="offset points",
+                ha="center",
+                va="top",
+                fontsize="small",
+            )
         ax.set_title(title)
         return ax

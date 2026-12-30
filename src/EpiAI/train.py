@@ -2,12 +2,12 @@ import copy
 import math
 import os
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
 
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
-from tqdm import tqdm 
+from tqdm import tqdm
+
 
 # =========================
 # 1. Device
@@ -81,7 +81,7 @@ class TrainConfig:
     max_epochs: int = 50
     lr: float = 1e-3
     weight_decay: float = 1e-3
-    grad_clip_val: Optional[float] = 1.0
+    grad_clip_val: float | None = 1.0
     patience: int = 10
     min_delta: float = 0.0
     monitor: str = "val_loss"
@@ -89,7 +89,7 @@ class TrainConfig:
     use_scheduler: bool = False
     scheduler_patience: int = 5
     scheduler_factor: float = 0.5
-    save_best_path: Optional[str] = "best_model.pt"
+    save_best_path: str | None = "best_model.pt"
     print_every_epoch: bool = True
 
 
@@ -102,7 +102,7 @@ def train_one_epoch(
     optimizer: torch.optim.Optimizer,
     loss_fn: nn.Module,
     device: torch.device,
-    grad_clip_val: Optional[float] = None,
+    grad_clip_val: float | None = None,
 ):
     model.train()
 
@@ -176,7 +176,7 @@ def fit_model(
     val_loader: DataLoader,
     loss_fn: nn.Module,
     config: TrainConfig,
-    optimizer: Optional[torch.optim.Optimizer] = None,
+    optimizer: torch.optim.Optimizer | None = None,
 ):
     device = get_device()
     model = model.to(device)
@@ -280,4 +280,3 @@ def fit_model(
 
     print(f"Best val_loss: {early_stopper.best_score:.6f}")
     return model, history
-

@@ -30,38 +30,44 @@ ModelVault 是贯穿全生命周期的自包含单元：
     vault.feed(new_df)              # 只追加数据，模型不动
     vault.fit_full(...)             # 需要重训时再全量重训
 """
+
 from __future__ import annotations
 
 import warnings
 from copy import deepcopy
-from tempfile import NamedTemporaryFile
 from pathlib import Path
-from typing import Optional
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 import pandas as pd
 
 from EpiAI.dataset import (
-    ForecastPipeline, DataFrameLoader, TimeSplit, SlidingWindow, validate_panel,
+    Compose,
+    DataFrameLoader,
+    ForecastPipeline,
+    SlidingWindow,
+    TimeSplit,
+    validate_panel,
 )
 from EpiAI.dataset.pipeline import PipelineBundle
-from EpiAI.inference import DeploymentRuntime, ModelVault
-from EpiAI.models.registry import get, list_models
-from EpiAI.trainer import EpiAITrainer
-
+from EpiAI.inference import DeploymentRuntime as DeploymentRuntime
+from EpiAI.inference import ModelVault
+from EpiAI.models.registry import get
+from EpiAI.models.registry import list_models as list_models
+from EpiAI.trainer import EpiAITrainer, TrainResult
 
 # ── Frequency helpers ─────────────────────────────────────────────
 
 _SEASON_LENGTH_MAP = {
-    "MS": 12,    # month start
-    "M": 12,     # month end
-    "D": 7,      # day
-    "Q": 4,      # quarter
-    "QS": 4,     # quarter start
-    "Y": 1,      # year
-    "YS": 1,     # year start
-    "W": 52,     # week
-    "h": 24,     # hour
+    "MS": 12,  # month start
+    "M": 12,  # month end
+    "D": 7,  # day
+    "Q": 4,  # quarter
+    "QS": 4,  # quarter start
+    "Y": 1,  # year
+    "YS": 1,  # year start
+    "W": 52,  # week
+    "h": 24,  # hour
 }
 
 
@@ -106,6 +112,7 @@ def freq_to_time_unit(freq: str | None) -> str:
 
 # ── ForecastTask ──────────────────────────────────────────────────
 
+
 class ForecastTask:
     """Define a forecasting problem and run the full workflow.
 
@@ -138,14 +145,15 @@ class ForecastTask:
         self,
         data: str | pd.DataFrame,
         target: str | list[str],
-        features: Optional[list[str]] = None,
+        features: list[str] | None = None,
         time_col: str = "time",
-        freq: Optional[str] = None,
+        freq: str | None = None,
         horizon: int = 3,
         lookback: int = 12,
-        split: Optional[TimeSplit] = None,
-        transforms: Optional[Compose] = None,
-        *, entity_col: Optional[str] = None,
+        split: TimeSplit | None = None,
+        transforms: Compose | None = None,
+        *,
+        entity_col: str | None = None,
     ):
         self.entity_col = entity_col
         self.data = data
@@ -161,8 +169,12 @@ class ForecastTask:
         self.dataset_card = None
         if entity_col is not None:
             self.data = validate_panel(
-                self._get_data_for_runtime(), time_col=time_col, entity_col=entity_col,
-                target_cols=self.target, feature_cols=self.features, freq=freq,
+                self._get_data_for_runtime(),
+                time_col=time_col,
+                entity_col=entity_col,
+                target_cols=self.target,
+                feature_cols=self.features,
+                freq=freq,
             )
 
         # If freq not provided, infer from data
@@ -171,8 +183,10 @@ class ForecastTask:
             inferred = infer_freq(sample_times)
             if inferred:
                 self.freq = inferred
-                print(f"  [Task] 自动推断频率: {self.freq}  "
-                      f"(season_length={self.freq_to_season_length()})")
+                print(
+                    f"  [Task] 自动推断频率: {self.freq}  "
+                    f"(season_length={self.freq_to_season_length()})"
+                )
             else:
                 self.freq = "MS"
                 print(f"  [Task] 无法推断频率，默认: {self.freq}")
@@ -190,6 +204,7 @@ class ForecastTask:
     def from_dataset(cls, directory, *, entities=None, features=None, transforms=None):
         """Read a dataset card. features, if supplied, are the complete input columns."""
         from EpiAI.panel import read_dataset
+
         settings, card = read_dataset(directory, entities, features)
         task = cls(**settings, transforms=transforms)
         task.dataset_card = card
@@ -204,7 +219,11 @@ class ForecastTask:
         """Return one entity in chronological order, in the original units."""
         if entity not in self.entities:
             raise ValueError(f"Unknown entity {entity!r}. Choose from {self.entities[:10]}")
-        df = self.data[self.data[self.entity_col] == entity] if self.entity_col else self._get_data_for_runtime()
+        df = (
+            self.data[self.data[self.entity_col] == entity]
+            if self.entity_col
+            else self._get_data_for_runtime()
+        )
         df = df.copy()
         df[self.time_col] = pd.to_datetime(df[self.time_col])
         return df.sort_values(self.time_col).reset_index(drop=True)
@@ -213,16 +232,31 @@ class ForecastTask:
     def signature(self):
         """Fingerprint all selected observations, columns and split settings."""
         from EpiAI.backtest import task_signature
+
         return task_signature(self)
 
     def calendar(self, *, coverage="complete", season=None):
         """Forecast origins and target dates for a rolling test, without fitting."""
         from EpiAI.backtest import calendar
+
         return calendar(self, coverage, season)
 
-    def backtest(self, models, *, mode="auto", coverage="complete", groups=None,
-                 season=None, clip_min=None, model_params=None, trainer_params=None,
-                 standardize=False, context=None, seed=None, keep_models=False):
+    def backtest(
+        self,
+        models,
+        *,
+        mode="auto",
+        coverage="complete",
+        groups=None,
+        season=None,
+        clip_min=None,
+        model_params=None,
+        trainer_params=None,
+        standardize=False,
+        context=None,
+        seed=None,
+        keep_models=False,
+    ):
         """Evaluate registered models or a mapping of loaded TSFMs on common dates.
 
         Window models fit once per group (pooled) or entity (local). Statistical
@@ -230,10 +264,22 @@ class ForecastTask:
         for all H leads or first_step to score every available first lead.
         """
         from EpiAI.backtest import backtest
-        return backtest(self, models, mode=mode, coverage=coverage, groups=groups,
-                        season=season, clip_min=clip_min, model_params=model_params,
-                        trainer_params=trainer_params, standardize=standardize,
-                        context=context, seed=seed, keep_models=keep_models)
+
+        return backtest(
+            self,
+            models,
+            mode=mode,
+            coverage=coverage,
+            groups=groups,
+            season=season,
+            clip_min=clip_min,
+            model_params=model_params,
+            trainer_params=trainer_params,
+            standardize=standardize,
+            context=context,
+            seed=seed,
+            keep_models=keep_models,
+        )
 
     def freq_to_season_length(self) -> int:
         return freq_to_season_length(self.freq)
@@ -241,7 +287,7 @@ class ForecastTask:
     def freq_to_time_unit(self) -> str:
         return freq_to_time_unit(self.freq)
 
-    def save_data(self, path: Optional[str] = None) -> str:
+    def save_data(self, path: str | None = None) -> str:
         """Export a DataFrame. The caller owns the file returned by this method."""
         if isinstance(self.data, pd.DataFrame):
             if path is None:
@@ -253,8 +299,7 @@ class ForecastTask:
 
     # ── Build bundle ─────────────────────────────────────────────
 
-    def build_bundle(self,
-                     split: Optional[TimeSplit] = None) -> PipelineBundle:
+    def build_bundle(self, split: TimeSplit | None = None) -> PipelineBundle:
         """Run the data pipeline and return a PipelineBundle with freq set.
 
         Parameters
@@ -293,24 +338,27 @@ class ForecastTask:
         if paradigm == "tsfm":
             raise ValueError("TSFM is inference-only; call model.predict(context, horizon)")
         if paradigm in ("torch", "sklearn"):
-            model_params = dict(
-                input_dim=bundle.n_features,
-                lookback=self.lookback,
-                horizon=self.horizon,
-                target_dim=len(self.target),
-            )
+            model_params = {
+                "input_dim": bundle.n_features,
+                "lookback": self.lookback,
+                "horizon": self.horizon,
+                "target_dim": len(self.target),
+            }
             model = cls(**model_params)
         else:
-            model_params = dict(season_length=self.freq_to_season_length())
+            model_params = {"season_length": self.freq_to_season_length()}
             model = cls(**model_params)
         return model, model_params
 
     # ── Step 1: Compare models ───────────────────────────────────
 
-    def compare(self, models: list[str],
-                cache_dir: Optional[str | Path] = None,
-                keep_eval_weights: bool = False,
-                skip_on_error: bool = True) -> ModelVault:
+    def compare(
+        self,
+        models: list[str],
+        cache_dir: str | Path | None = None,
+        keep_eval_weights: bool = False,
+        skip_on_error: bool = True,
+    ) -> ModelVault:
         """Train multiple models and return a ModelVault with comparison metrics.
 
         训练结果会自动缓存到 ``cache_dir / f\"{model_name}.pkl\"``。
@@ -340,7 +388,6 @@ class ForecastTask:
             Contains trained ``InferencePipeline`` instances, a metrics
             comparison DataFrame, and ``.test_predictions`` dict.
         """
-        import hashlib
         import pickle
 
         bundle = self.build_bundle()
@@ -350,16 +397,14 @@ class ForecastTask:
 
         # 计算数据+配置指纹（所有模型共享）
         data_fingerprint = self._compute_data_fingerprint(bundle)
-        skipped: list[dict] = []   # 单模型失败记录（skip_on_error=True 时）
+        skipped: list[dict] = []  # 单模型失败记录（skip_on_error=True 时）
 
         for name in models:
             try:
                 model, model_params = self._make_model(name, bundle)
 
                 # 模型指纹 = 数据指纹 + 模型名 + 模型参数
-                model_fingerprint = self._model_fingerprint(
-                    data_fingerprint, name, model_params
-                )
+                model_fingerprint = self._model_fingerprint(data_fingerprint, name, model_params)
 
                 # ── 缓存检查 ──────────────────────────────────────
                 cached = None
@@ -381,15 +426,19 @@ class ForecastTask:
                     if td is not None:
                         test_data[name] = td
                     m = result.metrics.mean(numeric_only=True)
-                    print(f"  {name:30s}  ← 缓存  MAE={m['MAE']:.0f}  "
-                          f"R²={m['R2']:.3f}  PearsonR={m['PearsonR']:.3f}")
+                    print(
+                        f"  {name:30s}  ← 缓存  MAE={m['MAE']:.0f}  "
+                        f"R²={m['R2']:.3f}  PearsonR={m['PearsonR']:.3f}"
+                    )
                     continue
 
                 # ── 训练 ──────────────────────────────────────────
                 result = EpiAITrainer(model, verbose=False).fit(bundle)
                 m = result.metrics.mean(numeric_only=True)
-                print(f"  {name:30s}  MAE={m['MAE']:.0f}  R²={m['R2']:.3f}  "
-                      f"PearsonR={m['PearsonR']:.3f}")
+                print(
+                    f"  {name:30s}  MAE={m['MAE']:.0f}  R²={m['R2']:.3f}  "
+                    f"PearsonR={m['PearsonR']:.3f}"
+                )
 
                 # Step 1 at each origin, in original units. For multiple
                 # targets, interleave rows in the declared target order.
@@ -397,12 +446,16 @@ class ForecastTask:
                 y_pred = result.predictions[:, 0, :]
                 y_true = result.actuals
                 if y_pred.shape != y_true.shape:
-                    raise ValueError(f"Prediction shape {y_pred.shape} != target shape {y_true.shape}")
+                    raise ValueError(
+                        f"Prediction shape {y_pred.shape} != target shape {y_true.shape}"
+                    )
                 index = result.prediction_index
                 times = index["first_target_time"]
                 columns = {time_col: np.repeat(np.asarray(times), len(bundle.target_names))}
                 if self.entity_col:
-                    columns[self.entity_col] = np.repeat(index.entity.to_numpy(), len(bundle.target_names))
+                    columns[self.entity_col] = np.repeat(
+                        index.entity.to_numpy(), len(bundle.target_names)
+                    )
                     columns["as_of"] = np.repeat(index.as_of.to_numpy(), len(bundle.target_names))
                 if len(bundle.target_names) > 1:
                     columns["target"] = np.tile(bundle.target_names, n_pred)
@@ -415,11 +468,14 @@ class ForecastTask:
                     cache_path = Path(cache_dir) / f"{name}.pkl"
                     cache_path.parent.mkdir(parents=True, exist_ok=True)
                     with open(cache_path, "wb") as f:
-                        pickle.dump({
-                            "fingerprint": model_fingerprint,
-                            "result": result,
-                            "test_data": td,
-                        }, f)
+                        pickle.dump(
+                            {
+                                "fingerprint": model_fingerprint,
+                                "result": result,
+                                "test_data": td,
+                            },
+                            f,
+                        )
                     print(f"         → 已缓存至 {cache_path}")
             except Exception as e:
                 if not skip_on_error:
@@ -431,9 +487,11 @@ class ForecastTask:
                 continue
 
         if skipped:
-            print(f"  compare: 成功 {len(results)}/{len(models)} 个模型；"
-                  f"失败跳过 {len(skipped)} 个: "
-                  f"{[s['model'] for s in skipped]}")
+            print(
+                f"  compare: 成功 {len(results)}/{len(models)} 个模型；"
+                f"失败跳过 {len(skipped)} 个: "
+                f"{[s['model'] for s in skipped]}"
+            )
 
         vault = ModelVault.from_results(results, bundle)
         vault.test_predictions = test_data
@@ -444,7 +502,7 @@ class ForecastTask:
         if not keep_eval_weights:
             vault.models = {}
         if skipped:
-            vault.compare_failures = skipped   # 瞬态记录，不随 save/load 持久化
+            vault.compare_failures = skipped  # 瞬态记录，不随 save/load 持久化
         return vault
 
     def _compute_data_fingerprint(self, bundle) -> str:
@@ -476,10 +534,10 @@ class ForecastTask:
 
         return h.hexdigest()
 
-    def _model_fingerprint(self, data_fp: str, model_name: str,
-                           model_params: dict) -> str:
+    def _model_fingerprint(self, data_fp: str, model_name: str, model_params: dict) -> str:
         """数据指纹 + 模型标识 = 模型级指纹。"""
         import hashlib
+
         h = hashlib.md5(data_fp.encode())
         h.update(model_name.encode())
         h.update(str(sorted(model_params.items())).encode())
@@ -487,11 +545,14 @@ class ForecastTask:
 
     # ── Step 1b: Full-data final training ─────────────────────────
 
-    def fit_full(self, models: list[str],
-                 cache_dir: Optional[str | Path] = None,
-                 eval_vault: Optional[ModelVault] = None,
-                 verbose: bool = True,
-                 skip_on_error: bool = True) -> ModelVault:
+    def fit_full(
+        self,
+        models: list[str],
+        cache_dir: str | Path | None = None,
+        eval_vault: ModelVault | None = None,
+        verbose: bool = True,
+        skip_on_error: bool = True,
+    ) -> ModelVault:
         """用全部数据训练最终上线模型（不划分留出集）。
 
         与 compare() 的分工：compare() 在 train/val 上训练并用 test 评估，
@@ -529,14 +590,13 @@ class ForecastTask:
             全量训练模型的集合。TS 模型的 ``_last_ds`` 已对齐数据末尾，
             部署后 ``DeploymentRuntime.predict`` 直接从最新观测外推。
         """
-        import hashlib
         import pickle
 
         models = list(dict.fromkeys(models))  # 去重，保持顺序
         bundle = self.build_bundle(split=TimeSplit(train_ratio=1.0))
         data_fingerprint = self._compute_data_fingerprint(bundle)
         results: dict[str, TrainResult] = {}
-        skipped: list[dict] = []   # 单模型失败记录（skip_on_error=True 时）
+        skipped: list[dict] = []  # 单模型失败记录（skip_on_error=True 时）
 
         for name in models:
             try:
@@ -576,10 +636,13 @@ class ForecastTask:
                     cache_path = Path(cache_dir) / f"{name}.full.pkl"
                     cache_path.parent.mkdir(parents=True, exist_ok=True)
                     with open(cache_path, "wb") as f:
-                        pickle.dump({
-                            "fingerprint": model_fingerprint,
-                            "result": result,
-                        }, f)
+                        pickle.dump(
+                            {
+                                "fingerprint": model_fingerprint,
+                                "result": result,
+                            },
+                            f,
+                        )
                     if verbose:
                         print(f"         → 已缓存至 {cache_path}")
             except Exception as e:
@@ -591,9 +654,11 @@ class ForecastTask:
                 continue
 
         if skipped:
-            print(f"  fit_full: 成功 {len(results)}/{len(models)} 个模型；"
-                  f"失败跳过 {len(skipped)} 个: "
-                  f"{[s['model'] for s in skipped]}")
+            print(
+                f"  fit_full: 成功 {len(results)}/{len(models)} 个模型；"
+                f"失败跳过 {len(skipped)} 个: "
+                f"{[s['model'] for s in skipped]}"
+            )
 
         vault = ModelVault.from_results(results, bundle)
         vault.test_predictions = {}
@@ -601,13 +666,15 @@ class ForecastTask:
         vault.set_task_archive(self, self._get_data_for_runtime())
         vault.phase = "full"
         vault.fitted_on = "full"
-        vault.fit_history.append({
-            "models": list(vault.models.keys()),
-            "time": str(pd.Timestamp.now()),
-            "n_rows": len(vault.data_table),
-            "last_time": str(vault._history_end_time) if vault._history_end_time else None,
-            "phase_prev": "empty",
-        })
+        vault.fit_history.append(
+            {
+                "models": list(vault.models.keys()),
+                "time": str(pd.Timestamp.now()),
+                "n_rows": len(vault.data_table),
+                "last_time": str(vault._history_end_time) if vault._history_end_time else None,
+                "phase_prev": "empty",
+            }
+        )
 
         # 全量模型无留出指标 → 可继承评估期模型的指标供下游使用
         if eval_vault is not None and not eval_vault.metrics.empty:
@@ -616,10 +683,12 @@ class ForecastTask:
                 vault.metrics = eval_vault.metrics.loc[present].copy()
                 detail = eval_vault.metrics_by_target
                 if not detail.empty:
-                    vault.metrics_by_target = detail[detail.index.get_level_values("model").isin(present)].copy()
+                    vault.metrics_by_target = detail[
+                        detail.index.get_level_values("model").isin(present)
+                    ].copy()
                 vault.metrics_origin = "eval_holdout (compare-phase model)"
         if skipped:
-            vault.fit_failures = skipped   # 瞬态记录，不随 save/load 持久化
+            vault.fit_failures = skipped  # 瞬态记录，不随 save/load 持久化
         return vault
 
     # ── Step 2: Deploy ───────────────────────────────────────────
@@ -628,7 +697,7 @@ class ForecastTask:
         self,
         model_names: str | list[str],
         vault: ModelVault,
-        risk: Optional[str | list[str] | object | list[object]] = None,
+        risk: str | list[str] | object | list[object] | None = None,
     ) -> ModelVault:
         """[弃用] 冻结上线模型的入口 —— vault 已自含运行能力。
 
@@ -642,17 +711,18 @@ class ForecastTask:
         本方法仅为兼容保留：vault 已处于 ``phase="full"`` 时等价于
         ``attach_risk(risk)`` 并返回同一 vault；否则抛出引导错误。
         """
-        import warnings
         warnings.warn(
             "ForecastTask.deploy() 已弃用：请使用 vault.fit_full() 升级到上线态后"
             "直接 vault.predict()。本方法将在未来版本移除。",
-            DeprecationWarning, stacklevel=2,
+            DeprecationWarning,
+            stacklevel=2,
         )
         if vault.phase != "full":
             raise ValueError(
-                "vault 尚未 fit_full（phase=%r），无法部署。\n"
+                f"vault 尚未 fit_full（phase={vault.phase!r}），无法部署。\n"
                 "新流程: vault = task.compare([...]) → "
-                "vault.fit_full([vault.best(\"PearsonR\")]) → vault.predict(...)" % vault.phase)
+                'vault.fit_full([vault.best("PearsonR")]) → vault.predict(...)'
+            )
         if risk is not None:
             vault.attach_risk(risk)
         return vault
@@ -669,7 +739,5 @@ class ForecastTask:
 
     def __repr__(self) -> str:
         return (
-            f"ForecastTask(target={self.target}, "
-            f"freq={self.freq}, "
-            f"horizon={self.horizon})"
+            f"ForecastTask(target={self.target}, " f"freq={self.freq}, " f"horizon={self.horizon})"
         )

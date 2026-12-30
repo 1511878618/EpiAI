@@ -15,14 +15,13 @@
 """
 M4 Summary
 """
+
+import os
 from collections import OrderedDict
 
 import numpy as np
 import pandas as pd
-
-from data_provider.m4 import M4Dataset
-from data_provider.m4 import M4Meta
-import os
+from data_provider.m4 import M4Dataset, M4Meta
 
 
 def group_values(values, groups, group_name):
@@ -30,7 +29,9 @@ def group_values(values, groups, group_name):
 
 
 def mase(forecast, insample, outsample, frequency):
-    return np.mean(np.abs(forecast - outsample)) / np.mean(np.abs(insample[:-frequency] - insample[frequency:]))
+    return np.mean(np.abs(forecast - outsample)) / np.mean(
+        np.abs(insample[:-frequency] - insample[frequency:])
+    )
 
 
 def smape_2(forecast, target):
@@ -52,7 +53,7 @@ class M4Summary:
         self.file_path = file_path
         self.training_set = M4Dataset.load(training=True, dataset_file=root_path)
         self.test_set = M4Dataset.load(training=False, dataset_file=root_path)
-        self.naive_path = os.path.join(root_path, 'submission-Naive2.csv')
+        self.naive_path = os.path.join(root_path, "submission-Naive2.csv")
 
     def evaluate(self):
         """
@@ -82,14 +83,28 @@ class M4Summary:
             frequency = self.training_set.frequencies[self.test_set.groups == group_name][0]
             insample = group_values(self.training_set.values, self.test_set.groups, group_name)
 
-            model_mases[group_name] = np.mean([mase(forecast=model_forecast[i],
-                                                    insample=insample[i],
-                                                    outsample=target[i],
-                                                    frequency=frequency) for i in range(len(model_forecast))])
-            naive2_mases[group_name] = np.mean([mase(forecast=naive2_forecast[i],
-                                                     insample=insample[i],
-                                                     outsample=target[i],
-                                                     frequency=frequency) for i in range(len(model_forecast))])
+            model_mases[group_name] = np.mean(
+                [
+                    mase(
+                        forecast=model_forecast[i],
+                        insample=insample[i],
+                        outsample=target[i],
+                        frequency=frequency,
+                    )
+                    for i in range(len(model_forecast))
+                ]
+            )
+            naive2_mases[group_name] = np.mean(
+                [
+                    mase(
+                        forecast=naive2_forecast[i],
+                        insample=insample[i],
+                        outsample=target[i],
+                        frequency=frequency,
+                    )
+                    for i in range(len(model_forecast))
+                ]
+            )
 
             naive2_smapes[group_name] = np.mean(smape_2(naive2_forecast, target))
             grouped_smapes[group_name] = np.mean(smape_2(forecast=model_forecast, target=target))
@@ -100,15 +115,21 @@ class M4Summary:
         grouped_model_mases = self.summarize_groups(model_mases)
         grouped_naive2_smapes = self.summarize_groups(naive2_smapes)
         grouped_naive2_mases = self.summarize_groups(naive2_mases)
-        for k in grouped_model_mases.keys():
-            grouped_owa[k] = (grouped_model_mases[k] / grouped_naive2_mases[k] +
-                              grouped_smapes[k] / grouped_naive2_smapes[k]) / 2
+        for k in grouped_model_mases:
+            grouped_owa[k] = (
+                grouped_model_mases[k] / grouped_naive2_mases[k]
+                + grouped_smapes[k] / grouped_naive2_smapes[k]
+            ) / 2
 
         def round_all(d):
-            return dict(map(lambda kv: (kv[0], np.round(kv[1], 3)), d.items()))
+            return {kv[0]: np.round(kv[1], 3) for kv in d.items()}
 
-        return round_all(grouped_smapes), round_all(grouped_owa), round_all(grouped_mapes), round_all(
-            grouped_model_mases)
+        return (
+            round_all(grouped_smapes),
+            round_all(grouped_owa),
+            round_all(grouped_mapes),
+            round_all(grouped_model_mases),
+        )
 
     def summarize_groups(self, scores):
         """
@@ -122,19 +143,19 @@ class M4Summary:
             return len(np.where(self.test_set.groups == group_name)[0])
 
         weighted_score = {}
-        for g in ['Yearly', 'Quarterly', 'Monthly']:
+        for g in ["Yearly", "Quarterly", "Monthly"]:
             weighted_score[g] = scores[g] * group_count(g)
             scores_summary[g] = scores[g]
 
         others_score = 0
         others_count = 0
-        for g in ['Weekly', 'Daily', 'Hourly']:
+        for g in ["Weekly", "Daily", "Hourly"]:
             others_score += scores[g] * group_count(g)
             others_count += group_count(g)
-        weighted_score['Others'] = others_score
-        scores_summary['Others'] = others_score / others_count
+        weighted_score["Others"] = others_score
+        scores_summary["Others"] = others_score / others_count
 
         average = np.sum(list(weighted_score.values())) / len(self.test_set.groups)
-        scores_summary['Average'] = average
+        scores_summary["Average"] = average
 
         return scores_summary

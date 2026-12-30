@@ -1,59 +1,25 @@
 """
-    x: [B, T, C]
-    """
+x: [B, T, C]
+"""
 
 from __future__ import annotations
 
+from contextlib import suppress
 
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:
-    torch = None
-    class _MockModule:
-        class Module:
-            pass
-        class Linear:
-            pass
-        class Dropout:
-            pass
-        class ModuleList:
-            pass
-        class Identity:
-            pass
-        ReLU = Gelu = Sigmoid = Softplus = Tanh = Identity
-        BatchNorm1d = LayerNorm = Identity
-        Sequential = Identity
-        class Parameter:
-            pass
-        class init:
-            @staticmethod
-            def xavier_uniform_(x): return x
-            kaiming_uniform_ = zeros_ = ones_ = normal_ = xavier_uniform_
-        class functional:
-            @staticmethod
-            def relu(x): return x
-        functional.relu = staticmethod(lambda x: x)
-    nn = _MockModule
-    class _MockF:
-        @staticmethod
-        def relu(x): return x
-    F = _MockF
-try:
-    from EpiAI.layers.Embed import DataEmbedding
-except ImportError:
-    pass
-try:
-    from EpiAI.layers.Conv_Blocks import Inception_Block_V1
-except ImportError:
-    pass
+from ._optional import functional, nn, torch
+
+with suppress(ImportError):
+    from EpiAI.layers.embedding import DataEmbedding
+
+with suppress(ImportError):
+    from EpiAI.layers.conv_blocks import Inception_Block_V1
+
 
 from EpiAI.models.base import TorchMixin
 from EpiAI.models.registry import register
 
 
-def FFT_for_Period(x: torch.Tensor, k: int = 5) -> tuple:
+def fft_for_period(x: torch.Tensor, k: int = 5) -> tuple:
     """频域周期发现：通过 FFT 找出 top-k 个主导周期。
 
     Parameters
@@ -69,7 +35,7 @@ def FFT_for_Period(x: torch.Tensor, k: int = 5) -> tuple:
     period_weight : torch.Tensor, shape (B, k)
         每个周期的权重（FFT 幅值）。
     """
-    B, T, N = x.shape
+    batch_size, steps, count = x.shape
     # FFT along time dimension
     xf = torch.fft.rfft(x, dim=1)
     # Average across feature and batch dimensions
@@ -78,11 +44,14 @@ def FFT_for_Period(x: torch.Tensor, k: int = 5) -> tuple:
     freq[0] = 0
     _, top_idx = torch.topk(freq, k)
     # Convert frequency indices to periods
-    period_list = (T // (top_idx + 1)).cpu().numpy().tolist()
+    period_list = (steps // (top_idx + 1)).cpu().numpy().tolist()
     # Weights
     period_weight = abs(xf).mean(dim=-1)[:, top_idx]  # (B, k)
-    period_weight = F.softmax(period_weight, dim=1)
+    period_weight = functional.softmax(period_weight, dim=1)
     return period_list, period_weight
+
+
+FFT_for_Period = fft_for_period  # Backward-compatible name
 
 
 class TimesBlock(nn.Module):
@@ -110,7 +79,7 @@ class TimesBlock(nn.Module):
         """
         x: (B, lookback + horizon, d_model)
         """
-        B, T, N = x.size()
+        batch_size, steps, count = x.size()
         total_len = self.lookback + self.horizon
 
         period_list, period_weight = FFT_for_Period(x, self.k)
@@ -122,7 +91,7 @@ class TimesBlock(nn.Module):
             if total_len % period != 0:
                 length = ((total_len // period) + 1) * period
                 padding = torch.zeros(
-                    (B, length - total_len, N),
+                    (batch_size, length - total_len, count),
                     dtype=x.dtype,
                     device=x.device,
                 )
@@ -131,15 +100,19 @@ class TimesBlock(nn.Module):
                 length = total_len
                 out = x
 
-            out = out.reshape(B, length // period, period, N).permute(0, 3, 1, 2).contiguous()
+            out = (
+                out.reshape(batch_size, length // period, period, count)
+                .permute(0, 3, 1, 2)
+                .contiguous()
+            )
             out = self.conv(out)
-            out = out.permute(0, 2, 3, 1).reshape(B, -1, N)
+            out = out.permute(0, 2, 3, 1).reshape(batch_size, -1, count)
             res.append(out[:, :total_len, :])
 
         res = torch.stack(res, dim=-1)  # (B, total_len, N, k)
 
-        period_weight = F.softmax(period_weight, dim=1)
-        period_weight = period_weight.unsqueeze(1).unsqueeze(1).repeat(1, res.shape[1], N, 1)
+        period_weight = functional.softmax(period_weight, dim=1)
+        period_weight = period_weight.unsqueeze(1).unsqueeze(1).repeat(1, res.shape[1], count, 1)
 
         res = torch.sum(res * period_weight, dim=-1)
         return res + x
@@ -192,17 +165,19 @@ class TimesNetForecaster(nn.Module, TorchMixin):
         # 时间维扩展: lookback -> lookback + horizon
         self.predict_linear = nn.Linear(lookback, lookback + horizon)
 
-        self.backbone = nn.ModuleList([
-            TimesBlock(
-                lookback=lookback,
-                horizon=horizon,
-                top_k=top_k,
-                d_model=d_model,
-                d_ff=d_ff,
-                num_kernels=num_kernels,
-            )
-            for _ in range(e_layers)
-        ])
+        self.backbone = nn.ModuleList(
+            [
+                TimesBlock(
+                    lookback=lookback,
+                    horizon=horizon,
+                    top_k=top_k,
+                    d_model=d_model,
+                    d_ff=d_ff,
+                    num_kernels=num_kernels,
+                )
+                for _ in range(e_layers)
+            ]
+        )
 
         self.layer_norm = nn.LayerNorm(d_model)
 
@@ -213,7 +188,7 @@ class TimesNetForecaster(nn.Module, TorchMixin):
         if self.output_mode == "probability":
             return torch.sigmoid(y)
         if self.output_mode == "nonnegative":
-            return F.softplus(y)
+            return functional.softplus(y)
         return y
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -231,7 +206,9 @@ class TimesNetForecaster(nn.Module, TorchMixin):
             raise ValueError(f"Expected lookback={self.lookback}, but got x.shape[1]={x.shape[1]}")
 
         if x.shape[2] != self.input_dim:
-            raise ValueError(f"Expected input_dim={self.input_dim}, but got x.shape[2]={x.shape[2]}")
+            raise ValueError(
+                f"Expected input_dim={self.input_dim}, but got x.shape[2]={x.shape[2]}"
+            )
 
         # ===== 可选归一化 =====
         if self.use_norm:
@@ -256,17 +233,20 @@ class TimesNetForecaster(nn.Module, TorchMixin):
             enc_out = self.layer_norm(self.backbone[i](enc_out))
 
         # ===== 只保留未来 horizon 段 =====
-        future_feat = enc_out[:, -self.horizon:, :]  # (B, horizon, d_model)
+        future_feat = enc_out[:, -self.horizon :, :]  # (B, horizon, d_model)
 
         # ===== 逐步预测 =====
         y = self.projection(future_feat)  # (B, horizon, target_dim)
 
         # ===== 可选反归一化 =====
         # 仅在 target_dim == input_dim 时尝试按输入尺度还原
-        if self.use_norm and self.output_mode in {"regression", "nonnegative"}:
-            if self.target_dim == self.input_dim:
-                y = y * stdev[:, :1, :self.target_dim].repeat(1, self.horizon, 1)
-                y = y + means[:, :1, :self.target_dim].repeat(1, self.horizon, 1)
+        if (
+            self.use_norm
+            and self.output_mode in {"regression", "nonnegative"}
+            and self.target_dim == self.input_dim
+        ):
+            y = y * stdev[:, :1, : self.target_dim].repeat(1, self.horizon, 1)
+            y = y + means[:, :1, : self.target_dim].repeat(1, self.horizon, 1)
 
         # ===== 输出约束 =====
         y = self._apply_output_constraint(y)
@@ -275,9 +255,9 @@ class TimesNetForecaster(nn.Module, TorchMixin):
     def reset_parameters(self) -> None:
         for m in self.modules():
             if isinstance(m, nn.Linear):
-                init.xavier_uniform_(m.weight)
+                nn.init.xavier_uniform_(m.weight)
                 if m.bias is not None:
-                    init.constant_(m.bias, 0)
+                    nn.init.constant_(m.bias, 0)
 
     def initialize(self) -> None:
         for layer in self.children():

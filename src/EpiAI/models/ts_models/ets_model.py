@@ -1,3 +1,5 @@
+from EpiAI._compat import legacy_keywords
+
 try:
     from statsmodels.tsa.exponential_smoothing.ets import ETSModel
 except ImportError:
@@ -26,12 +28,12 @@ class ETSForecaster(TSMixin):
         self,
         seasonal_periods: int = 12,
         season_length: int | None = None,
-        error: str = 'add',
-        trend: str | None = 'add',
-        seasonal: str | None = 'add',
+        error: str = "add",
+        trend: str | None = "add",
+        seasonal: str | None = "add",
         damped_trend: bool = False,
         clip_negative: bool = True,
-        **kwagrs
+        **kwagrs,
     ):
         if season_length is not None:
             seasonal_periods = season_length
@@ -46,9 +48,10 @@ class ETSForecaster(TSMixin):
         self._result = None
         self._y_train = None
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """一次性拟合 ETS 模型，不支持 X。"""
-        if X_train is not None:
+        if x_train is not None:
             raise ValueError("ETS does not support exogenous variables (X_train).")
 
         y_train = np.asarray(y_train, dtype=float)
@@ -70,11 +73,12 @@ class ETSForecaster(TSMixin):
         self._result = model.fit(disp=False)
         return self
 
-    def predict_sequence(self, y_test, X_test=None, update_state=True, return_df=True, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, update_state=True, return_df=True, **kwargs):
         """在训练集上直接 forecast horizon 步，与 y_test 比较。"""
         if self._result is None:
             raise RuntimeError("Model not fitted. Call fit() first.")
-        if X_test is not None:
+        if x_test is not None:
             raise ValueError("ETS does not support exogenous variables (X_test).")
 
         y_test = np.asarray(y_test, dtype=float)
@@ -91,14 +95,17 @@ class ETSForecaster(TSMixin):
         if not return_df:
             return pred
 
-        return pd.DataFrame({
-            "time_index": np.arange(horizon),
-            "y_true": y_test,
-            "y_pred": pred,
-            "abs_error": np.abs(y_test - pred),
-        })
+        return pd.DataFrame(
+            {
+                "time_index": np.arange(horizon),
+                "y_true": y_test,
+                "y_pred": pred,
+                "abs_error": np.abs(y_test - pred),
+            }
+        )
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs):
         """对未来未知值做纯预测（无 y_test）。"""
         if self._result is None:
             raise RuntimeError("Model not fitted.")

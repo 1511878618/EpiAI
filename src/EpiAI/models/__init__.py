@@ -9,19 +9,21 @@ full registry without additional imports::
     model = get("sf_auto_arima")(...)      # statsforecast backend
     model = get("xgb")(...)                # sklearn backend
 """
+
 from __future__ import annotations
 
-from .registry import get, list_models, register
-from . import tsfm  # noqa: F401 — lazy, inference-only pretrained models
-
 # Auto-import all model families to populate the registry
-from . import ts_models       # noqa: F401 — built-in TS + 33 statsforecast
-from . import sklearn_models  # noqa: F401 — XGB, LGBM, RF, SVR, LinearReg
+from contextlib import suppress
 
-try:
+from . import (
+    sklearn_models,  # noqa: F401 — XGB, LGBM, RF, SVR, LinearReg
+    ts_models,  # noqa: F401 — built-in TS + 33 statsforecast
+    tsfm,  # noqa: F401 — lazy, inference-only pretrained models
+)
+from .registry import get, list_models, register
+
+with suppress(ImportError):
     from . import torch_models  # noqa: F401 — LSTM, TCN, Transformer, …
-except ImportError:
-    pass  # PyTorch optional
+
 
 __all__ = ["register", "get", "list_models"]
-

@@ -18,8 +18,6 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 import numpy as np
 import pandas as pd
 
@@ -84,7 +82,7 @@ class RiskScorer:
         # 存储历史基线（由 fit() 计算）
         self._baseline: dict[str, np.ndarray] = {}
 
-    def fit(self, history: pd.DataFrame) -> "RiskScorer":
+    def fit(self, history: pd.DataFrame) -> RiskScorer:
         """基于历史数据计算基线分布。
 
         Parameters
@@ -244,9 +242,11 @@ class RiskScorer:
         # ── 只保留模型预测列参与评分 ──────────────────────────
         # 剔除时间列（已处理）与 CI 区间列（_lo/_hi），只对数值预测列评分
         num_cols = [
-            c for c in result.columns
+            c
+            for c in result.columns
             if pd.api.types.is_numeric_dtype(result[c])
-            and not c.endswith("_lo") and not c.endswith("_hi")
+            and not c.endswith("_lo")
+            and not c.endswith("_hi")
         ]
         if not num_cols:
             raise ValueError("predictions 中没有可评分的数值列。")
@@ -254,7 +254,7 @@ class RiskScorer:
 
         if self.method in ("pct_change",):
             # 环比方法需要上一步的预测值
-            prev_vals = {col: np.nan for col in result.columns}
+            prev_vals = dict.fromkeys(result.columns, np.nan)
             for i, (idx, row) in enumerate(result.iterrows()):
                 t = times[i]
                 for col in result.columns:

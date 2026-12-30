@@ -1,4 +1,5 @@
 import numpy as np
+
 try:
     import shap
 except ImportError:
@@ -15,9 +16,9 @@ else:
     _HAS_XGBOOST = True
 
 
-
 from EpiAI.models.base import SklearnMixin
 from EpiAI.models.registry import register
+
 
 @register("XGB")
 class XGBSingleForecaster(SklearnMixin):
@@ -61,15 +62,15 @@ class XGBSingleForecaster(SklearnMixin):
         self.flatten_feature_names = self._build_flatten_feature_names()
 
         if xgb_params is None:
-            xgb_params = dict(
-                n_estimators=200,
-                learning_rate=0.1,
-                max_depth=5,
-                reg_lambda=1.0,
-                reg_alpha=0.1,
-                random_state=42,
-                n_jobs=1,  # Avoid excessive OpenMP overhead on small window datasets.
-            )
+            xgb_params = {
+                "n_estimators": 200,
+                "learning_rate": 0.1,
+                "max_depth": 5,
+                "reg_lambda": 1.0,
+                "reg_alpha": 0.1,
+                "random_state": 42,
+                "n_jobs": 1,  # Avoid excessive OpenMP overhead on small window datasets.
+            }
 
         self.model = XGBRegressor(**xgb_params)
         self.explainer = None
@@ -100,19 +101,13 @@ class XGBSingleForecaster(SklearnMixin):
         x = np.asarray(x, dtype=np.float32)
 
         if x.ndim != 3:
-            raise ValueError(
-                f"`x` must have shape (N, lookback, input_dim), got {x.shape}."
-            )
+            raise ValueError(f"`x` must have shape (N, lookback, input_dim), got {x.shape}.")
 
         if x.shape[1] != self.lookback:
-            raise ValueError(
-                f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}."
-            )
+            raise ValueError(f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}.")
 
         if x.shape[2] != self.input_dim:
-            raise ValueError(
-                f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}."
-            )
+            raise ValueError(f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}.")
 
         return x.reshape(x.shape[0], -1)
 
@@ -128,14 +123,10 @@ class XGBSingleForecaster(SklearnMixin):
             )
 
         if y.shape[1] != self.horizon:
-            raise ValueError(
-                f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}."
-            )
+            raise ValueError(f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}.")
 
         if y.shape[2] != self.target_dim:
-            raise ValueError(
-                f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}."
-            )
+            raise ValueError(f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}.")
 
         return y
 
@@ -156,30 +147,30 @@ class XGBSingleForecaster(SklearnMixin):
         - x: (N, lookback, input_dim)
         - y: (N, horizon) 或 (N, horizon, target_dim)
         """
-        X = self._flatten_x(x)
+        features = self._flatten_x(x)
         y = self._prepare_y(y)
         y_flat = y.reshape(y.shape[0], -1)
 
         if val_x is not None and val_y is not None:
-            X_val = self._flatten_x(val_x)
+            x_val = self._flatten_x(val_x)
             y_val = self._prepare_y(val_y).reshape(val_y.shape[0], -1)
 
             self.model.fit(
-                X,
+                features,
                 y_flat,
-                eval_set=[(X, y_flat), (X_val, y_val)],
+                eval_set=[(features, y_flat), (x_val, y_val)],
                 verbose=verbose,
             )
         else:
-            self.model.fit(X, y_flat, verbose=verbose)
+            self.model.fit(features, y_flat, verbose=verbose)
 
     def predict(self, x):
         """
         返回：
         - preds: (N, horizon, target_dim)
         """
-        X = self._flatten_x(x)
-        preds = self.model.predict(X)
+        features = self._flatten_x(x)
+        preds = self.model.predict(features)
         preds = np.asarray(preds, dtype=np.float32)
 
         if preds.ndim == 1:
@@ -197,8 +188,8 @@ class XGBSingleForecaster(SklearnMixin):
         if self.explainer is None:
             raise RuntimeError("Explainer is not initialized. Please call fit() first.")
 
-        X = self._flatten_x(x)
-        explanation = self.explainer(X)
+        features = self._flatten_x(x)
+        explanation = self.explainer(features)
         return explanation
 
     def plot_shap_summary(
@@ -271,18 +262,22 @@ class XGBSingleForecaster(SklearnMixin):
         if explanation.values.ndim == 3:
             shap_exp = shap.Explanation(
                 values=explanation.values[sample_idx, :, output_idx],
-                base_values=explanation.base_values[sample_idx, output_idx]
-                if np.ndim(explanation.base_values) > 1
-                else explanation.base_values[sample_idx],
+                base_values=(
+                    explanation.base_values[sample_idx, output_idx]
+                    if np.ndim(explanation.base_values) > 1
+                    else explanation.base_values[sample_idx]
+                ),
                 data=explanation.data[sample_idx],
                 feature_names=self.flatten_feature_names,
             )
         else:
             shap_exp = shap.Explanation(
                 values=explanation.values[sample_idx],
-                base_values=explanation.base_values[sample_idx]
-                if np.ndim(explanation.base_values) > 0
-                else explanation.base_values,
+                base_values=(
+                    explanation.base_values[sample_idx]
+                    if np.ndim(explanation.base_values) > 0
+                    else explanation.base_values
+                ),
                 data=explanation.data[sample_idx],
                 feature_names=self.flatten_feature_names,
             )
@@ -312,7 +307,7 @@ class XGBSingleForecaster(SklearnMixin):
         return [
             {"feature": feat, "importance": float(score)}
             for feat, score in sorted(
-                zip(self.flatten_feature_names, importance),
+                zip(self.flatten_feature_names, importance, strict=False),
                 key=lambda z: z[1],
                 reverse=True,
             )

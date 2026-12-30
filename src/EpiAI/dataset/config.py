@@ -1,10 +1,10 @@
 """
 Dataset-level configuration.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from .type_defs import InputFeatureMode, SplitMode
 
@@ -34,24 +34,25 @@ class DatasetConfig:
     - "explicit":
         Use only `input_feature_names`.
     """
+
     data_path: str
 
     target_feature_names: list[str]
     input_feature_mode: InputFeatureMode = "all"
-    input_feature_names: Optional[list[str]] = None
+    input_feature_names: list[str] | None = None
 
     # NEW: mark feature config; 20260421
-    mark_feature_names: Optional[list[str]] = None
+    mark_feature_names: list[str] | None = None
     remove_mark_from_input: bool = True
-    label_len: Optional[int] = None 
+    label_len: int | None = None
 
     city_dim: int = 1
     split_mode: SplitMode = "cutoff"
 
-    train_val_test_cutoff_line: Optional[tuple[int, int]] = None
-    train_city_indices: Optional[list[int]] = None
-    val_city_indices: Optional[list[int]] = None
-    test_city_indices: Optional[list[int]] = None
+    train_val_test_cutoff_line: tuple[int, int] | None = None
+    train_city_indices: list[int] | None = None
+    val_city_indices: list[int] | None = None
+    test_city_indices: list[int] | None = None
 
     lookback: int = 12
     horizon: int = 3
@@ -63,8 +64,8 @@ class DatasetConfig:
     y_norm_dims: tuple[int, ...] = (0, 1)
 
     shuffle_train: bool = True
-    shuffle_seed: Optional[int] = 42
-    
+    shuffle_seed: int | None = 42
+
     # =========================================================================
     # Computed Properties
     # =========================================================================
@@ -94,4 +95,6 @@ class DatasetConfig:
 
         # Default rule: use half of lookback
         return config.lookback // 2
+
+
 __all__ = ["DatasetConfig"]

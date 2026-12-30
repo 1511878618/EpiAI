@@ -10,19 +10,23 @@ Wraps any ``.fit(y, X)`` → ``.predict(h, X)`` model into EpiAI's
 The adapter auto-detects the ``predict`` return format
 (dict-with-mean vs raw array).
 """
+
 from __future__ import annotations
 
-from typing import Any, Callable, Literal, Optional, Type
+from collections.abc import Callable
+from typing import Literal
 
 import numpy as np
+
+from EpiAI._compat import legacy_keywords
 
 from .base import TSMixin
 from .registry import register
 
-
 # ═════════════════════════════════════════════════════════════════
 # Generic adapter
 # ═════════════════════════════════════════════════════════════════
+
 
 class Adapter(TSMixin):
     """Generic TS model adapter.
@@ -49,8 +53,8 @@ class Adapter(TSMixin):
     def __init__(
         self,
         backend_cls: type,
-        init_kwargs: Optional[dict] = None,
-        decoder: Optional[Callable] = None,
+        init_kwargs: dict | None = None,
+        decoder: Callable | None = None,
         clip_negative: bool = True,
         target_dim_supported: int | Literal["n"] = 1,
         exogenous_supported: bool = False,
@@ -94,19 +98,22 @@ class Adapter(TSMixin):
 
     # ── TSMixin interface ───────────────────────────────────────
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         y = self._to_1d(y_train)
         # Filter init_kwargs to only params the backend actually accepts
         import inspect
+
         sig = inspect.signature(self._backend_cls.__init__)
         valid_params = set(sig.parameters.keys()) - {"self"}
         filtered = {k: v for k, v in self._init_kwargs.items() if k in valid_params}
         model = self._backend_cls(**filtered)
-        model.fit(y, X=X_train)
+        model.fit(y, X=x_train)
         self._fitted = model
         return self
 
-    def predict_sequence(self, y_test, X_test=None, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, **kwargs):
         if self._fitted is None:
             raise RuntimeError("not fitted")
         n = len(self._to_1d(y_test))
@@ -114,17 +121,18 @@ class Adapter(TSMixin):
         pred_kw = {}
         if level is not None:
             pred_kw["level"] = level if isinstance(level, list) else [level]
-        raw = self._fitted.predict(h=n, X=X_test, **pred_kw)
+        raw = self._fitted.predict(h=n, X=x_test, **pred_kw)
         self._extract_ci(raw, level)
         return self._clip(self._decoder(raw))
 
-    def forecast(self, n_periods: int, X_future=None, level=None):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, level=None):
         if self._fitted is None:
             raise RuntimeError("not fitted")
         pred_kw = {}
         if level is not None:
             pred_kw["level"] = level if isinstance(level, list) else [level]
-        raw = self._fitted.predict(h=n_periods, X=X_future, **pred_kw)
+        raw = self._fitted.predict(h=n_periods, X=x_future, **pred_kw)
         self._extract_ci(raw, level)
         pred = self._clip(self._decoder(raw))
         return pred.reshape(-1, 1, 1)
@@ -157,16 +165,17 @@ class Adapter(TSMixin):
 # One-liner registration helper
 # ═════════════════════════════════════════════════════════════════
 
+
 def register_backend(
     name: str,
     backend_cls: type,
     *,
-    aliases: Optional[list[str]] = None,
-    defaults: Optional[dict] = None,
+    aliases: list[str] | None = None,
+    defaults: dict | None = None,
     exogenous: bool = False,
     multivariate: bool = False,
     clip_negative: bool = True,
-    decoder: Optional[Callable] = None,
+    decoder: Callable | None = None,
 ):
     """Register any backend model as an EpiAI TS model in one line.
 
@@ -228,6 +237,7 @@ def register_backend(
 
     # Make the class accessible for pickle (pickle needs module-level lookup)
     import sys
+
     module = sys.modules[__name__]
     setattr(module, _BackendModel.__name__, _BackendModel)
 

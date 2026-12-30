@@ -26,14 +26,16 @@ Usage::
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import List, Literal, Optional
+from typing import Literal
 
 import numpy as np
 
+from EpiAI._compat import legacy_keywords
 
 # =====================================================================
 # BaseForecaster
 # =====================================================================
+
 
 class BaseForecaster(ABC):
     """Every EpiAI model inherits from this ABC via one of the mixins.
@@ -44,15 +46,13 @@ class BaseForecaster(ABC):
 
     @classmethod
     @abstractmethod
-    def paradigm(cls) -> Literal["torch", "sklearn", "ts", "tsfm"]:
-        ...
+    def paradigm(cls) -> Literal["torch", "sklearn", "ts", "tsfm"]: ...
 
     # ── Shared: Torch & Sklearn (windowed data) ──────────────
 
     def fit(self, train_x, train_y, val_x=None, val_y=None):
         raise NotImplementedError(
-            f"{type(self).__name__} does not implement fit(). "
-            f"Use fit_sequence() for TS models."
+            f"{type(self).__name__} does not implement fit(). " f"Use fit_sequence() for TS models."
         )
 
     def predict(self, x) -> np.ndarray:
@@ -60,17 +60,19 @@ class BaseForecaster(ABC):
 
     # ── TS-specific (raw sequence) ────────────────────────────
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         raise NotImplementedError(
             f"{type(self).__name__} does not implement fit_sequence(). "
             f"Use fit() for window-based models."
         )
 
-    def predict_sequence(self, y_test, X_test=None,
-                         update_state=True, **kwargs) -> np.ndarray:
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, update_state=True, **kwargs) -> np.ndarray:
         raise NotImplementedError
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs) -> np.ndarray:
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs) -> np.ndarray:
         raise NotImplementedError
 
     # ── Serialisation ─────────────────────────────────────────
@@ -79,13 +81,14 @@ class BaseForecaster(ABC):
         raise NotImplementedError
 
     @classmethod
-    def load(cls, path: str) -> "BaseForecaster":
+    def load(cls, path: str) -> BaseForecaster:
         raise NotImplementedError
 
 
 # =====================================================================
 # Mixins
 # =====================================================================
+
 
 class TorchMixin(BaseForecaster):
     """Mixin for PyTorch models.
@@ -101,8 +104,8 @@ class TorchMixin(BaseForecaster):
     def predict(self, x) -> np.ndarray:
         try:
             import torch
-        except ImportError:
-            raise ImportError("PyTorch is required for torch models.")
+        except ImportError as exc:
+            raise ImportError("PyTorch is required for torch models.") from exc
 
         self.eval()
         with torch.no_grad():

@@ -1,7 +1,6 @@
 """D01–D06 共用路径、地区对照和地区月表的输入输出。修改配置后重启内核。"""
 from pathlib import Path
-import re
-import numpy as np
+
 import pandas as pd
 
 RAW = Path("data/raw")

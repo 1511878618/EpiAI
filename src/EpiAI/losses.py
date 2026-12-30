@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
+from torch.nn import functional
 
 
 def divide_no_nan(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -265,7 +265,7 @@ class OutbreakWeightedHuberLoss(nn.Module):
         assert pred.shape == target.shape, f"pred {pred.shape} != target {target.shape}"
 
         # Base Huber
-        base_huber = F.huber_loss(pred, target, delta=self.delta, reduction="mean")
+        base_huber = functional.huber_loss(pred, target, delta=self.delta, reduction="mean")
 
         # Outbreak window MAE
         raw_mask = (target >= self.outbreak_threshold).float()
@@ -337,9 +337,7 @@ class AsymmetricOutbreakLossV2(nn.Module):
             under_mask = (error < 0).float()
 
             outbreak_loss = (
-                abs_error
-                * outbreak_mask
-                * (1.0 + under_mask * (self.under_weight - 1.0))
+                abs_error * outbreak_mask * (1.0 + under_mask * (self.under_weight - 1.0))
             ).sum() / outbreak_count
         else:
             outbreak_loss = pred.new_tensor(0.0)
@@ -428,13 +426,13 @@ class RegressionWithOutbreakBCELoss(nn.Module):
 
         # Regression part
         if self.use_huber:
-            reg_loss = F.huber_loss(pred, target, delta=self.delta, reduction="mean")
+            reg_loss = functional.huber_loss(pred, target, delta=self.delta, reduction="mean")
         else:
             reg_loss = torch.abs(pred - target).mean()
 
         # Outbreak proxy classification
         outbreak_label = (target >= self.outbreak_threshold).float()
         outbreak_logit = (pred - self.outbreak_threshold) / self.temperature
-        cls_loss = F.binary_cross_entropy_with_logits(outbreak_logit, outbreak_label)
+        cls_loss = functional.binary_cross_entropy_with_logits(outbreak_logit, outbreak_label)
 
         return self.alpha * reg_loss + self.beta * cls_loss

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Optional, Literal
+from contextlib import nullcontext
+from typing import Literal
 
 import numpy as np
 import pandas as pd
 import torch
-from contextlib import nullcontext
+
 
 def predict_forecasts(
     model,
@@ -13,11 +14,11 @@ def predict_forecasts(
     horizon: int,
     lookback: int,
     device: str = "cpu",
-    input_feature_names: Optional[list[str]] = None,
-    target_feature_names: Optional[list[str]] = None,
+    input_feature_names: list[str] | None = None,
+    target_feature_names: list[str] | None = None,
     input_normalizer=None,
     target_normalizer=None,
-    target_col: Optional[str] = None,
+    target_col: str | None = None,
     non_torch_input_type: Literal["numpy", "torch"] = "numpy",
 ):
     """Rolling multi-step forecasting for time-series models.
@@ -98,7 +99,6 @@ def predict_forecasts(
     - 支持 torch.no_grad() 自动上下文管理。
     """
 
-
     if horizon is None or lookback is None:
         raise ValueError("`horizon` and `lookback` must be provided.")
 
@@ -128,14 +128,9 @@ def predict_forecasts(
         original_index = data.index
 
         if input_feature_names is not None:
-            missing_cols = [
-                col for col in input_feature_names
-                if col not in data.columns
-            ]
+            missing_cols = [col for col in input_feature_names if col not in data.columns]
             if missing_cols:
-                raise ValueError(
-                    f"input_feature_names not found in data.columns: {missing_cols}"
-                )
+                raise ValueError(f"input_feature_names not found in data.columns: {missing_cols}")
 
             data_values = data[input_feature_names].values
 
@@ -211,9 +206,7 @@ def predict_forecasts(
         # 常见 torch 输出: (1, horizon, target_dim)
         if out.ndim == 3:
             if out.shape[0] != 1:
-                raise ValueError(
-                    f"Only batch size 1 is supported, got output shape={out.shape}."
-                )
+                raise ValueError(f"Only batch size 1 is supported, got output shape={out.shape}.")
             out = out[0]
 
         # 常见 sklearn / XGB wrapper 输出: (1, horizon) 或 (1, horizon, target_dim)
@@ -309,7 +302,7 @@ def predict_forecasts(
 
     with context:
         for i in range(0, len(data_tensor) - horizon - lookback, horizon):
-            history = data_tensor[i:i + lookback]
+            history = data_tensor[i : i + lookback]
 
             # 所有模型统一使用这个逻辑：
             # shape: (1, lookback, input_dim)
@@ -329,9 +322,7 @@ def predict_forecasts(
                 elif non_torch_input_type == "torch":
                     model_input = history_batch
                 else:
-                    raise ValueError(
-                        "non_torch_input_type must be either 'numpy' or 'torch'."
-                    )
+                    raise ValueError("non_torch_input_type must be either 'numpy' or 'torch'.")
 
                 if hasattr(model, "predict"):
                     output = model.predict(model_input)
@@ -391,5 +382,3 @@ def predict_forecasts(
     result_df = pd.DataFrame(result_dict).set_index("index")
 
     return result_df
-
-

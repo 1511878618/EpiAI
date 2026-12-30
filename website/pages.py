@@ -3,54 +3,69 @@
 Only touch the navigation, resource URLs and styles. In particular, never
 round-trip notebook source or the reader's copy scripts through an HTML parser.
 """
+
 from __future__ import annotations
 
 import base64
-from hashlib import sha256
-from pathlib import Path
 import re
 import struct
+from hashlib import sha256
+from pathlib import Path
 
 
-_NAV_CSS = """
-:root{--mast:72px}
-html{scroll-padding-top:calc(var(--mast) + 20px)}
-.ep-bar{position:sticky;top:0;z-index:6;height:auto;background:#fff;color:#12353d;padding:0;
-  border:0;border-bottom:1px solid #d9e5e4;
-  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-.ep-bar .ep-row{display:grid;grid-template-columns:auto auto 1fr;align-items:center;
-  column-gap:clamp(40px,6vw,92px);width:min(90%,1160px);height:var(--mast);margin:auto;overflow:visible}
-.ep-bar a,.ep-bar button{color:#12353d;text-decoration:none;white-space:nowrap;font-weight:550}
-.ep-bar a:hover,.ep-bar button:hover{color:#00695c;text-decoration:underline;text-underline-offset:6px}
-.ep-bar a:focus-visible,.ep-bar button:focus-visible{outline:2px solid #21709e;outline-offset:2px}
-.ep-bar .ep-home{display:flex;align-items:center;justify-self:start;gap:10px;
-  color:#12353d;font-size:25px;font-weight:720;letter-spacing:-.9px}
-.ep-home svg{width:35px;height:35px}
-.ep-bar .ep-links{display:flex;align-items:center;gap:36px;
-  overflow:visible;font-size:15px;height:100%}
-.ep-links a{display:flex;align-items:center;height:100%}
-.ep-links a[aria-current]{color:#146896;box-shadow:0 -3px #21709e inset}
-.ep-row .ep-tool{justify-self:end;font-size:13px;background:#fff;color:#103f43;
-  border:1px solid #cfdddf;border-radius:7px;padding:6px 14px;line-height:1.5}
-@media(max-width:830px){
-  .ep-bar .ep-row{column-gap:25px}
-  .ep-bar .ep-links{gap:19px}
-}
-@media(max-width:640px){
-  :root{--mast:94px}
-  .ep-bar .ep-row{grid-template-columns:1fr auto;grid-template-rows:48px 46px;column-gap:0}
-  .ep-bar .ep-home{font-size:22px}
-  .ep-home svg{width:30px;height:30px}
-  .ep-bar .ep-links{grid-column:1/-1;grid-row:2;gap:6px;justify-content:space-between;
-    font-size:14px}
-  .ep-row .ep-tool{grid-column:2;grid-row:1;padding:5px 10px}
-}
-@media(max-height:480px){.ep-bar{position:relative}html{scroll-padding-top:10px!important}}
-@media print{.ep-bar,.ep-downloads,.ep-return{display:none!important}}
-"""
+def nav_css() -> str:
+    return Path(__file__).with_name("navigation.css").read_text(encoding="utf8")
+
 
 _LEARN_CSS = """
-.js .ep-bar #print-page{display:inline-block}
+@media screen{
+  :root{--ink:#172d39;--muted:#526777;--teal:#006b60;--contrast:#044c45;
+    --rule:#dde5e9;--inline:#eff5f7;--paper:#fff;--stripe:#f6f8fa;--tint:#e6f5f1;
+    --faint:#f6f9fa;--surface:#112735;color-scheme:light}
+  .js .ep-bar #print-page{display:inline-block}
+  .shell{width:min(94%,1440px)}
+  #contents{padding:0 15px 15px 0;scroll-margin:0}
+  #contents .side-label{font-size:13px;margin:2px 8px 7px;letter-spacing:.02em}
+  #contents a{font-size:14px;line-height:1.55;padding:6px 8px}
+  #contents a b{flex-basis:34px}
+  #contents .entries{padding:3px 0}
+  #contents .entries .side-label{padding:0 0 4px}
+  #contents .sec{margin-top:14px}
+  .js .chapter-search{display:flex;align-items:center;gap:4px;position:sticky;top:0;
+    background:var(--paper);padding:8px 10px;border-radius:6px;border:1px solid #cbd6dd;margin-bottom:9px}
+  .chapter-search input{border:0;min-width:0;flex:1;font:inherit;font-size:14px;line-height:1.6;color:var(--ink)}
+  .chapter-search kbd{font:13px/1.5 Consolas,monospace;padding:0 6px;background:var(--faint);
+    border:1px solid var(--rule);border-radius:4px;color:var(--muted)}
+  #no-chapter{font-size:14px}
+  .js article+article{margin-top:0;padding-top:0;border:0;scroll-margin-top:0}
+  .eyebrow{font-size:14px;font-weight:600;letter-spacing:.02em}
+  .eyebrow::before{display:none}
+  .ep-bar .ep-row{overflow:visible}
+  h2{padding-top:1px}
+  #outline a{line-height:1.55}
+  #outline .side-label{font-size:14px;letter-spacing:.02em}
+  .ep-downloads a{color:var(--teal);text-decoration:none}
+  .ep-downloads a:hover{text-decoration:underline}
+  #guide td a{font-weight:550}
+}
+.chapter-search{display:none}
+@media(min-width:951px){
+  .layout{grid-template-columns:228px minmax(0,1fr);padding-top:32px;
+    column-gap:clamp(30px,3.5vw,56px)}
+  #contents{display:flex;flex-direction:column;border-right:1px solid var(--rule);top:calc(var(--mast) + 1px);
+    max-height:calc(100vh - var(--mast) - 1px);padding:28px 14px 12px 0}
+  #contents .entries{min-height:0;overflow:auto;scrollbar-width:thin}
+  #contents .chapter-search{flex:none}
+}
+@media(min-width:1231px){
+  .layout{grid-template-columns:228px minmax(0,1fr) clamp(170px,14vw,212px)}
+}
+@media(max-width:950px){
+  #contents{padding-right:0}
+  #contents .entries{display:block}
+  .shell{width:min(92%,860px)}
+}
+@media print{.js .chapter-search{display:none!important}}
 .ep-bar .progress{height:2px;background:#21709e}
 .filename{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px}
 .filename code{overflow-wrap:anywhere}
@@ -60,7 +75,22 @@ _LEARN_CSS = """
 """
 
 _GALLERY_CSS = """
-html{scroll-padding-top:calc(var(--mast) + 48px)}
+html{scroll-padding-top:calc(var(--mast) + 52px)}
+:root{--ink:#172d39;--text:#405564;--mute:#526777;--blue:#006b60;--line:#dce4e9;--wash:#f7f9fa}
+.stripe{display:none}
+.hero.wrap{padding:38px 0 25px;gap:5%;align-items:center}
+.hero h1{font-size:clamp(30px,3vw,38px);font-weight:710;letter-spacing:-.025em}
+.hero .eyebrow{letter-spacing:.02em}
+h2{font-size:clamp(21px,2vw,25px)}
+section.wrap{padding-block:36px}
+.actions a{text-decoration:none;font-size:14px}
+.actions .primary{background:#006b60;color:white;border-radius:7px}
+.card{border-radius:7px}
+.band{border-block:1px solid var(--line)}
+.code{background:#112735}
+.ep-bar .ep-local a{font-weight:500}
+.ep-bar .ep-local a:hover{color:#006b60}
+
 .ep-bar .ep-local{display:flex;justify-content:center;align-items:center;overflow:visible;
   height:36px;gap:26px;font-size:13px;background:#f3f8fa}
 .heroart img,figure img{height:auto}
@@ -76,9 +106,21 @@ html{scroll-padding-top:calc(var(--mast) + 48px)}
 """
 
 _REPORT_CSS = """
-main{max-width:1080px;padding:clamp(16px,4vw,48px) 4vw;overflow-wrap:anywhere}
-main header{background:#123b45;border-radius:10px;padding:clamp(18px,4vw,40px)}
-main h1{font-size:clamp(25px,4vw,36px)}
+body{margin:0;background:white;color:#253f4c;line-height:1.85}
+.ep-bar{box-sizing:border-box}
+main{max-width:1000px;padding:clamp(23px,4vw,44px) 4vw;overflow-wrap:anywhere}
+main header{background:#fff;border-bottom:1px solid #dce4e9;color:#172d39}
+main header small{font-weight:600;font-size:14px;color:#006b60}
+main header h1{font-size:clamp(30px,3vw,38px)}
+main header p{margin:8px 0}
+main img{height:auto}
+main section h2{font-size:21px;line-height:1.5}
+main td,main th{font-variant-numeric:tabular-nums}
+main th{background:#ecf5f4}
+main .ep-return a{color:#006b60}
+
+main header{padding:0 0 24px}
+main h1{line-height:1.36;margin:10px 0 20px}
 main header p:last-child{margin-bottom:0}
 main section{border-radius:10px;border:1px solid #dbe6e8;padding:clamp(12px,3vw,28px)}
 main section h2{margin:0 0 1em}
@@ -91,18 +133,21 @@ main section div{overflow-x:auto}
 """
 
 
-def _nav(page: str, local: str = "") -> str:
+def navigation(page: str, local: str = "") -> str:
     links = [
-        ("learn", "#contents" if page == "learn" else "learn.html#contents", "课程目录"),
+        ("learn", {"home": "#courses", "learn": "#contents"}.get(page, "./#courses"), "课程目录"),
         ("gallery", "#index" if page == "gallery" else "gallery.html", "科研图册"),
         ("report", "#report" if page == "report" else "report.html", "示例报告"),
     ]
     items = []
     for key, href, text in links:
-        active = ' aria-current="page"' if key == page else ""
+        active = (
+            ' aria-current="page"' if key == page or (key == "learn" and page == "home") else ""
+        )
         items.append(f'<a href="{href}"{active}>{text}</a>')
     reader = page == "learn"
     tool = {
+        "home": "",
         "learn": '<button id="print-page" class="ep-tool" type="button">打印</button>',
         "gallery": '<a class="ep-tool" href="#top">返回页首 ↑</a>',
         "report": '<a class="ep-tool" href="learn.html#lessonP07">学习 P07 →</a>',
@@ -111,17 +156,20 @@ def _nav(page: str, local: str = "") -> str:
 <header class="ep-bar{' mast' if reader else ''}">
   <div class="ep-row">
     <a class="ep-home" href="./" aria-label="EpiAI 教程首页">
-      <svg viewBox="0 0 42 42" stroke-width="3.6" stroke-linecap="round" aria-hidden="true">
+      <svg class="ep-logo" viewBox="0 0 42 42" stroke-width="3.6" stroke-linecap="round" aria-hidden="true">
         <rect width="42" height="42" rx="11" fill="#103f43"/>
         <path d="M9 30V17m7 13V11m7 19V20" stroke="#a7eed6"/>
         <path d="M30 27V13" stroke="#ffbd73" stroke-dasharray="1 6"/>
-      </svg>EpiAI
+      </svg>EpiAI<span>官方实战教程</span>
     </a>
     <nav class="ep-links" aria-label="网站导航">
       {''.join(items)}
-      <a href="./#downloads">下载</a>
+      <a href="{'#downloads' if page == 'home' else './#downloads'}">下载</a>
     </nav>
-    {tool}
+    <div class="ep-tools">
+      {tool}
+      <a class="github" href="https://github.com/1511878618/EpiAI">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
   </div>
   {local}
   {'<div class="progress" aria-hidden="true"></div>' if reader else ''}
@@ -131,13 +179,31 @@ def _nav(page: str, local: str = "") -> str:
 def _learn(html: str) -> str:
     start = html.index('<header class="mast">')
     end = html.index("</header>", start) + len("</header>")
-    html = html[:start] + _nav("learn") + html[end:]
-    html = html.replace('<a href="#cover">离线阅读版</a>',
-                        '<a href="./#downloads">离线阅读版</a>')
-    html = html.replace("科研绘图图册（教程目录内的 EpiAI-科研绘图图册.html）",
-                        '<a href="gallery.html">科研绘图图册</a>')
-    html = html.replace("多地区回测示例报告（教程目录内的 practice_report.html）",
-                        '<a href="report.html">多地区回测示例报告</a>')
+    # One chapter at a time online, full-book reading in the offline edition.
+    layout = html.index('<div class="shell layout">', end)
+    html = html[:start] + navigation("learn") + '<div id="cover"></div>' + html[layout:]
+    html = html.replace("<body>", '<body data-reader="chapter">', 1)
+    html = html.replace(
+        '<div class="entries">',
+        """<div class="chapter-search">
+      <input type="search" id="find-chapter" placeholder="搜索课号或标题" aria-label="搜索课号或标题">
+      <kbd>/</kbd></div><p id="no-chapter" hidden>没有匹配的课程</p>
+      <div class="entries">""",
+        1,
+    )
+    html = html.replace('<a href="#cover">离线阅读版</a>', '<a href="./#downloads">离线阅读版</a>')
+    for name, target in [
+        ("EpiAI-科研绘图图册.html", "gallery.html"),
+        ("practice_report.html", "report.html"),
+    ]:
+        label = rf'<span data-course-file="{re.escape(name)}">([^<]*?)（教程目录内的 [^<]*）</span>'
+        html = re.sub(label, rf'<a href="{target}">\1</a>', html)
+        html = html.replace(f"<code>{name}</code>", f'<a href="{target}"><code>{name}</code></a>')
+    html = html.replace(
+        "<code>examples/practice_report.html</code>",
+        '<a href="report.html"><code>examples/practice_report.html</code></a>',
+    )
+
     # Retain the author-provided filename when saving an individual notebook.
     def link(match: re.Match) -> str:
         name, lesson = match.groups()
@@ -157,23 +223,28 @@ def _learn(html: str) -> str:
 def _gallery(html: str) -> str:
     start = html.index("<header>")
     end = html.index("</header>", start) + len("</header>")
-    local = html[html.index("<nav ", start):html.index("</nav>", start) + len("</nav>")]
+    local = html[html.index("<nav ", start) : html.index("</nav>", start) + len("</nav>")]
     local = local.replace("<nav ", '<nav class="ep-local" ', 1)
-    return html[:start] + _nav("gallery", local) + html[end:]
+    return html[:start] + navigation("gallery", local) + html[end:]
 
 
 def _report(html: str) -> str:
     # The lightweight P07 template omits the optional head and body tags.
-    html = html.replace("<main>", _nav("report") + '<main id="report">', 1)
-    return html.replace("</main>", """<nav class="ep-return" aria-label="相关教程">
+    html = html.replace("<main>", navigation("report") + '<main id="report">', 1)
+    return html.replace(
+        "</main>",
+        """<nav class="ep-return" aria-label="相关教程">
 <a href="learn.html#lessonP07">学习 P07，生成自己的报告 →</a>
 <a href="gallery.html#export">查看组合与导出方法 →</a>
 <a href="./#courses">全部课程</a>
-</nav></main>""", 1)
+</nav></main>""",
+        1,
+    )
 
 
 def _images(html: str, assets: Path) -> str:
     """Share identical PNGs between pages and reserve image space before loading."""
+
     def image(match: re.Match) -> str:
         before, payload, after = match.groups()
         data = base64.b64decode(payload, validate=True)
@@ -196,7 +267,7 @@ def render_pages(course: Path, out: Path, html: str) -> None:
 
     def write(name: str, source: str, css: str) -> None:
         page = _images(source, assets)
-        page = page.replace("</style>", _NAV_CSS + css + "</style>", 1)
+        page = page.replace("</style>", nav_css() + css + "</style>", 1)
         (out / name).write_text(page, encoding="utf-8")
 
     write("learn.html", _learn(html), _LEARN_CSS)

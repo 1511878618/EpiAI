@@ -4,44 +4,11 @@
 
 from __future__ import annotations
 
-
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:
-    torch = None
-    class _MockModule:
-        class Module:
-            pass
-        class Linear:
-            pass
-        class Dropout:
-            pass
-        class ModuleList:
-            pass
-        class Identity:
-            pass
-        ReLU = Gelu = Sigmoid = Softplus = Tanh = Identity
-        BatchNorm1d = LayerNorm = Identity
-        Sequential = Identity
-        class Parameter:
-            pass
-        class init:
-            @staticmethod
-            def xavier_uniform_(x): return x
-            kaiming_uniform_ = zeros_ = ones_ = normal_ = xavier_uniform_
-        class functional:
-            @staticmethod
-            def relu(x): return x
-        functional.relu = staticmethod(lambda x: x)
-    nn = _MockModule
-    class _MockF:
-        @staticmethod
-        def relu(x): return x
-    F = _MockF
 from EpiAI.models.base import TorchMixin
 from EpiAI.models.registry import register
+
+from ._optional import functional, nn, torch
+
 
 @register("CNN")
 class CNNForecaster(nn.Module, TorchMixin):
@@ -65,12 +32,19 @@ class CNNForecaster(nn.Module, TorchMixin):
         horizon: int,
         target_dim: int,
         dropout: float = 0.5,
-        conv1_config: dict = {'hid': 16, 'kernel': 3, 'stride': 1, 'padding': 1},
-        conv2_config: dict = {'hid': 32, 'kernel': 3, 'stride': 1, 'padding': 1},
-        pool_config: dict = {'kernel': 2, 'stride': 2, 'padding': 0},
+        conv1_config: dict | None = None,
+        conv2_config: dict | None = None,
+        pool_config: dict | None = None,
         linear_hid: int = 128,
     ) -> None:
         super().__init__()
+
+        if conv1_config is None:
+            conv1_config = {"hid": 16, "kernel": 3, "stride": 1, "padding": 1}
+        if conv2_config is None:
+            conv2_config = {"hid": 32, "kernel": 3, "stride": 1, "padding": 1}
+        if pool_config is None:
+            pool_config = {"kernel": 2, "stride": 2, "padding": 0}
 
         self.input_norm = nn.LayerNorm(input_dim) if input_dim > 1 else nn.Identity()
 
@@ -83,24 +57,24 @@ class CNNForecaster(nn.Module, TorchMixin):
         # ===== 卷积特征提取 =====
         self.conv1 = nn.Conv1d(
             in_channels=input_dim,
-            out_channels=conv1_config['hid'],
-            kernel_size=conv1_config['kernel'],
-            stride=conv1_config['stride'],
-            padding=conv1_config['padding'],
+            out_channels=conv1_config["hid"],
+            kernel_size=conv1_config["kernel"],
+            stride=conv1_config["stride"],
+            padding=conv1_config["padding"],
         )
 
         self.conv2 = nn.Conv1d(
-            in_channels=conv1_config['hid'],
-            out_channels=conv2_config['hid'],
-            kernel_size=conv2_config['kernel'],
-            stride=conv2_config['stride'],
-            padding=conv2_config['padding'],
+            in_channels=conv1_config["hid"],
+            out_channels=conv2_config["hid"],
+            kernel_size=conv2_config["kernel"],
+            stride=conv2_config["stride"],
+            padding=conv2_config["padding"],
         )
 
         self.pool = nn.MaxPool1d(
-            kernel_size=pool_config['kernel'],
-            stride=pool_config['stride'],
-            padding=pool_config['padding'],
+            kernel_size=pool_config["kernel"],
+            stride=pool_config["stride"],
+            padding=pool_config["padding"],
         )
 
         # ===== 计算卷积后的时间长度 =====
@@ -108,7 +82,7 @@ class CNNForecaster(nn.Module, TorchMixin):
         conv_out_len = lookback // 4
 
         # ===== 全连接预测层 =====
-        self.fc1 = nn.Linear(conv2_config['hid'] * conv_out_len, linear_hid)
+        self.fc1 = nn.Linear(conv2_config["hid"] * conv_out_len, linear_hid)
         self.fc2 = nn.Linear(linear_hid, horizon * target_dim)
 
         self.dropout = nn.Dropout(dropout)
@@ -129,15 +103,15 @@ class CNNForecaster(nn.Module, TorchMixin):
         x = self.input_norm(x)
         x = x.permute(0, 2, 1)
 
-        x = self.pool(F.relu(self.conv1(x)))
-        x = self.pool(F.relu(self.conv2(x)))
+        x = self.pool(functional.relu(self.conv1(x)))
+        x = self.pool(functional.relu(self.conv2(x)))
 
         # ===== 展平 =====
         x = x.reshape(bsz, -1)
 
         # ===== 全连接预测 =====
         x = self.dropout(x)
-        x = F.relu(self.fc1(x))
+        x = functional.relu(self.fc1(x))
         y = self.fc2(x)  # (B, horizon * target_dim)
 
         # ===== reshape 输出 =====
@@ -147,10 +121,10 @@ class CNNForecaster(nn.Module, TorchMixin):
 
     def reset_parameters(self) -> None:
         for m in self.modules():
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Linear):
-                init.xavier_uniform_(m.weight)
+            if isinstance(m, (nn.Conv1d, nn.Linear)):
+                nn.init.xavier_uniform_(m.weight)
                 if m.bias is not None:
-                    init.constant_(m.bias, 0)
+                    nn.init.constant_(m.bias, 0)
 
     def initialize(self) -> None:
         for layer in self.children():

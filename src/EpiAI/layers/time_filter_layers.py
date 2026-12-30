@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
-from torch.distributions.normal import Normal
+from torch.nn import functional
 
 
 class GCN(nn.Module):
@@ -12,11 +11,11 @@ class GCN(nn.Module):
 
     def forward(self, adj, x):
         # adj [B, H, L, L]
-        B, L, D = x.shape
-        x = self.proj(x).view(B, L, self.n_heads, -1)  # [B, L, H, D_]
-        adj = F.normalize(adj, p=1, dim=-1)
+        batch_size, length, dimension = x.shape
+        x = self.proj(x).view(batch_size, length, self.n_heads, -1)  # [B, L, H, D_]
+        adj = functional.normalize(adj, p=1, dim=-1)
         x = torch.einsum("bhij,bjhd->bihd", adj, x).contiguous()  # [B, L, H, D_]
-        x = x.view(B, L, -1)
+        x = x.view(batch_size, length, -1)
         return x
 
 
@@ -26,17 +25,28 @@ class GCN(nn.Module):
 def mask_topk_moe(adj, thre, n_vars, masks):
     # adj: [B, H, L, L], thre: [B, H, L, 3]
     if masks is None:
-        B, H, L, _ = adj.shape
-        N = L // n_vars
+        batch_size, num_heads, length, _ = adj.shape
+        count = length // n_vars
         device = adj.device
         dtype = torch.float32
         print("Masks is None!")
         masks = []
-        for k in range(L):
-            S = ((torch.arange(L) % N == k % N) & (torch.arange(L) != k)).to(dtype).to(device)
-            T = ((torch.arange(L) >= k // N * N) & (torch.arange(L) < k // N * N + N)).to(dtype).to(device)
-            ST = torch.ones(L).to(dtype).to(device) - S - T
-            masks.append(torch.stack([S, T, ST], dim=0))
+        for k in range(length):
+            source_length = (
+                ((torch.arange(length) % count == k % count) & (torch.arange(length) != k))
+                .to(dtype)
+                .to(device)
+            )
+            steps = (
+                (
+                    (torch.arange(length) >= k // count * count)
+                    & (torch.arange(length) < k // count * count + count)
+                )
+                .to(dtype)
+                .to(device)
+            )
+            st = torch.ones(length).to(dtype).to(device) - source_length - steps
+            masks.append(torch.stack([source_length, steps, st], dim=0))
         # [L, 3, L]
         masks = torch.stack(masks, dim=0)
 
@@ -55,24 +65,35 @@ def mask_topk_moe(adj, thre, n_vars, masks):
 
 def mask_topk_area(adj, n_vars, masks, alpha=0.5):
     # x: [B, H, L, L]
-    B, H, L, _ = adj.shape
-    N = L // n_vars
+    batch_size, num_heads, length, _ = adj.shape
+    count = length // n_vars
     if masks is None:
         device = adj.device
         dtype = torch.float32
         print("Masks is None!")
         masks = []
-        for k in range(L):
-            S = ((torch.arange(L) % N == k % N) & (torch.arange(L) != k)).to(dtype).to(device)
-            T = ((torch.arange(L) >= k // N * N) & (torch.arange(L) < k // N * N + N)).to(dtype).to(device)
-            ST = torch.ones(L).to(dtype).to(device) - S - T
-            masks.append(torch.stack([S, T, ST], dim=0))
+        for k in range(length):
+            source_length = (
+                ((torch.arange(length) % count == k % count) & (torch.arange(length) != k))
+                .to(dtype)
+                .to(device)
+            )
+            steps = (
+                (
+                    (torch.arange(length) >= k // count * count)
+                    & (torch.arange(length) < k // count * count + count)
+                )
+                .to(dtype)
+                .to(device)
+            )
+            st = torch.ones(length).to(dtype).to(device) - source_length - steps
+            masks.append(torch.stack([source_length, steps, st], dim=0))
         # [L, 3, L]
         masks = torch.stack(masks, dim=0)
     # masks [L, 3, L]
     n0 = n_vars - 1
-    n1 = N - 1
-    n2 = L - n0 - n1 - 1
+    n1 = count - 1
+    n2 = length - n0 - n1 - 1
 
     adj_mask0 = adj * masks[:, 0, :]
     adj_mask1 = adj * masks[:, 1, :]
@@ -95,7 +116,8 @@ def mask_topk_area(adj, n_vars, masks, alpha=0.5):
 
 ##########################
 
-class mask_moe(nn.Module):
+
+class MaskMoE(nn.Module):
     def __init__(self, n_vars, top_p=0.5, num_experts=3, in_dim=96):
         super().__init__()
         self.num_experts = num_experts
@@ -104,7 +126,7 @@ class mask_moe(nn.Module):
 
         self.gate = nn.Linear(self.in_dim, num_experts, bias=False)
         self.noise = nn.Linear(self.in_dim, num_experts, bias=False)
-        self.noisy_gating = 1 #True
+        self.noisy_gating = 1  # True
         self.softplus = nn.Softplus()
         self.softmax = nn.Softmax(2)
         self.top_p = top_p
@@ -125,7 +147,7 @@ class mask_moe(nn.Module):
         clean_logits = self.gate(x)
         if self.noisy_gating and is_training:
             raw_noise = self.noise(x)
-            noise_stddev = ((self.softplus(raw_noise) + noise_epsilon))
+            noise_stddev = self.softplus(raw_noise) + noise_epsilon
             noisy_logits = clean_logits + torch.randn_like(clean_logits) * noise_stddev
             logits = noisy_logits
         else:
@@ -140,13 +162,18 @@ class mask_moe(nn.Module):
         mask = cumulative_probs > self.top_p
 
         threshold_indices = mask.long().argmax(dim=-1)
-        threshold_mask = torch.nn.functional.one_hot(threshold_indices, num_classes=sorted_indices.size(-1)).bool()
+        threshold_mask = torch.nn.functional.one_hot(
+            threshold_indices, num_classes=sorted_indices.size(-1)
+        ).bool()
         mask = mask & ~threshold_mask
 
         top_p_mask = torch.zeros_like(mask)
         zero_indices = (mask == 0).nonzero(as_tuple=True)
         top_p_mask[
-            zero_indices[0], zero_indices[1], sorted_indices[zero_indices[0], zero_indices[1], zero_indices[2]]] = 1
+            zero_indices[0],
+            zero_indices[1],
+            sorted_indices[zero_indices[0], zero_indices[1], zero_indices[2]],
+        ] = 1
 
         sorted_probs = torch.where(mask, 0.0, sorted_probs)
         loss_importance = self.cv_squared(sorted_probs.sum(0))
@@ -157,34 +184,48 @@ class mask_moe(nn.Module):
 
     def forward(self, x, masks=None):
         # x [B, H, L, L]
-        B, H, L, _ = x.shape
+        batch_size, num_heads, length, _ = x.shape
         device = x.device
         dtype = torch.float32
 
-        mask_base = torch.eye(L, device=device, dtype=dtype).unsqueeze(0).unsqueeze(0)
+        mask_base = torch.eye(length, device=device, dtype=dtype).unsqueeze(0).unsqueeze(0)
         if self.top_p == 0.0:
             return mask_base, 0.0
 
-        x = x.reshape(B * H, L, L)
+        x = x.reshape(batch_size * num_heads, length, length)
         gates, loss = self.noisy_top_k_gating(x, self.training)
-        gates = gates.reshape(B, H, L, -1).float()
+        gates = gates.reshape(batch_size, num_heads, length, -1).float()
         # [B, H, L, 3]
 
         if masks is None:
             print("Masks is None!")
             masks = []
-            N = L // self.n_vars
-            for k in range(L):
-                S = ((torch.arange(L) % N == k % N) & (torch.arange(L) != k)).to(dtype).to(device)
-                T = ((torch.arange(L) >= k // N * N) & (torch.arange(L) < k // N * N + N)).to(dtype).to(device)
-                ST = torch.ones(L).to(dtype).to(device) - S - T
-                masks.append(torch.stack([S, T, ST], dim=0))
+            count = length // self.n_vars
+            for k in range(length):
+                source_length = (
+                    ((torch.arange(length) % count == k % count) & (torch.arange(length) != k))
+                    .to(dtype)
+                    .to(device)
+                )
+                steps = (
+                    (
+                        (torch.arange(length) >= k // count * count)
+                        & (torch.arange(length) < k // count * count + count)
+                    )
+                    .to(dtype)
+                    .to(device)
+                )
+                st = torch.ones(length).to(dtype).to(device) - source_length - steps
+                masks.append(torch.stack([source_length, steps, st], dim=0))
             # [L, 3, L]
             masks = torch.stack(masks, dim=0)
 
-        mask = torch.einsum('bhli,lid->bhld', gates, masks) + mask_base
+        mask = torch.einsum("bhli,lid->bhld", gates, masks) + mask_base
 
         return mask, loss
+
+
+mask_moe = MaskMoE  # Backward-compatible name
 
 
 def mask_topk(x, alpha=0.5, largest=False):
@@ -208,7 +249,7 @@ class GraphLearner(nn.Module):
 
     def forward(self, x, masks=None, alpha=0.5):
         # x: [B, H, L, D]
-        adj = F.gelu(torch.einsum('bhid,bhjd->bhij', self.proj_1(x), self.proj_2(x)))
+        adj = functional.gelu(torch.einsum("bhid,bhjd->bhij", self.proj_1(x), self.proj_2(x)))
         adj = adj * mask_topk(adj, alpha)  # KNN
         mask, loss = self.mask_moe(adj, masks)
         adj = adj * mask
@@ -217,7 +258,7 @@ class GraphLearner(nn.Module):
 
 
 class GraphFilter(nn.Module):
-    def __init__(self, dim, n_vars, n_heads=4, scale=None, top_p=0.5, dropout=0., in_dim=96):
+    def __init__(self, dim, n_vars, n_heads=4, scale=None, top_p=0.5, dropout=0.0, in_dim=96):
         super().__init__()
         self.dim = dim
         self.n_heads = n_heads
@@ -228,9 +269,11 @@ class GraphFilter(nn.Module):
 
     def forward(self, x, masks=None, alpha=0.5):
         # x: [B, L, D]
-        B, L, D = x.shape
+        batch_size, length, dimension = x.shape
 
-        adj, loss = self.graph_learner(x.reshape(B, L, self.n_heads, -1).permute(0, 2, 1, 3), masks, alpha)  # [B, H, L, L]
+        adj, loss = self.graph_learner(
+            x.reshape(batch_size, length, self.n_heads, -1).permute(0, 2, 1, 3), masks, alpha
+        )  # [B, H, L, L]
 
         adj = torch.softmax(adj, dim=-1)
         adj = self.dropout(adj)
@@ -239,11 +282,13 @@ class GraphFilter(nn.Module):
 
 
 class GraphBlock(nn.Module):
-    def __init__(self, dim, n_vars, d_ff=None, n_heads=4, top_p=0.5, dropout=0., in_dim=96):
+    def __init__(self, dim, n_vars, d_ff=None, n_heads=4, top_p=0.5, dropout=0.0, in_dim=96):
         super().__init__()
         self.dim = dim
         self.d_ff = dim * 4 if d_ff is None else d_ff
-        self.gnn = GraphFilter(self.dim, n_vars, n_heads, top_p=top_p, dropout=dropout, in_dim=in_dim)
+        self.gnn = GraphFilter(
+            self.dim, n_vars, n_heads, top_p=top_p, dropout=dropout, in_dim=in_dim
+        )
         self.norm1 = nn.LayerNorm(self.dim)
         self.ffn = nn.Sequential(
             nn.Linear(self.dim, self.d_ff),
@@ -261,16 +306,28 @@ class GraphBlock(nn.Module):
         return x, loss
 
 
-class TimeFilter_Backbone(nn.Module):
-    def __init__(self, hidden_dim, n_vars, d_ff=None, n_heads=4, n_blocks=3, top_p=0.5, dropout=0., in_dim=96):
+class TimeFilterBackbone(nn.Module):
+    def __init__(
+        self,
+        hidden_dim,
+        n_vars,
+        d_ff=None,
+        n_heads=4,
+        n_blocks=3,
+        top_p=0.5,
+        dropout=0.0,
+        in_dim=96,
+    ):
         super().__init__()
         self.dim = hidden_dim
         self.d_ff = self.dim * 2 if d_ff is None else d_ff
         # graph blocks
-        self.blocks = nn.ModuleList([
-            GraphBlock(self.dim, n_vars, self.d_ff, n_heads, top_p, dropout, in_dim)
-            for _ in range(n_blocks)
-        ])
+        self.blocks = nn.ModuleList(
+            [
+                GraphBlock(self.dim, n_vars, self.d_ff, n_heads, top_p, dropout, in_dim)
+                for _ in range(n_blocks)
+            ]
+        )
         self.n_blocks = n_blocks
 
     def forward(self, x, masks=None, alpha=0.5):
@@ -281,3 +338,6 @@ class TimeFilter_Backbone(nn.Module):
             moe_loss += loss
         moe_loss /= self.n_blocks
         return x, moe_loss  # [B, N, T]
+
+
+TimeFilter_Backbone = TimeFilterBackbone  # Backward-compatible name

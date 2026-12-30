@@ -4,53 +4,20 @@ Lstm
 
 from __future__ import annotations
 
-
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:
-    torch = None
-    class _MockModule:
-        class Module:
-            pass
-        class Linear:
-            pass
-        class Dropout:
-            pass
-        class ModuleList:
-            pass
-        class Identity:
-            pass
-        ReLU = Gelu = Sigmoid = Softplus = Tanh = Identity
-        BatchNorm1d = LayerNorm = Identity
-        Sequential = Identity
-        class Parameter:
-            pass
-        class init:
-            @staticmethod
-            def xavier_uniform_(x): return x
-            kaiming_uniform_ = zeros_ = ones_ = normal_ = xavier_uniform_
-        class functional:
-            @staticmethod
-            def relu(x): return x
-        functional.relu = staticmethod(lambda x: x)
-    nn = _MockModule
-    class _MockF:
-        @staticmethod
-        def relu(x): return x
-    F = _MockF
 from EpiAI.models.base import TorchMixin
 from EpiAI.models.registry import register
+
+from ._optional import nn, torch
+
 
 @register("LSTM")
 class LSTMForecaster(nn.Module, TorchMixin):
     """
     基于 LSTM 的多变量时间序列预测模型
-    
+
     该模型使用 LSTM 编码器处理历史序列，并通过全连接层解码生成未来多个时间步的预测。
     适用于多输入多输出的时间序列预测任务。
-    
+
     Args:
         input_dim (int): 每个时间步的输入特征维度
         lookback (int): 历史窗口长度，即使用过去多少个时间步作为输入
@@ -89,7 +56,7 @@ class LSTMForecaster(nn.Module, TorchMixin):
             input_size=input_dim,
             hidden_size=hidden_dim,
             num_layers=num_layers,
-            batch_first=True,   # 输入输出格式为 (B, T, D)
+            batch_first=True,  # 输入输出格式为 (B, T, D)
             dropout=dropout if num_layers > 1 else 0.0,  # 单层LSTM不使用dropout
         )
 

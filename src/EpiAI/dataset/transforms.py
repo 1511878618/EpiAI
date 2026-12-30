@@ -10,8 +10,6 @@ into 3-D numpy arrays and is applied *after* all other transforms.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple, Union
-
 import numpy as np
 import pandas as pd
 
@@ -32,6 +30,7 @@ def _numeric_columns(transform, df):
 # Identity (no-op)
 # ============================================================================
 
+
 class Identity(Transform):
     """No transformation — pass-through."""
 
@@ -45,6 +44,7 @@ class Identity(Transform):
 # ============================================================================
 # StandardScaler  —  (x - μ) / σ
 # ============================================================================
+
 
 class StandardScaler(Transform):
     """Z-score standardization.
@@ -66,7 +66,7 @@ class StandardScaler(Transform):
 
     def __init__(
         self,
-        columns: Optional[List[str]] = None,
+        columns: list[str] | None = None,
         with_mean: bool = True,
         with_std: bool = True,
         eps: float = 1e-8,
@@ -75,15 +75,15 @@ class StandardScaler(Transform):
         self.with_mean = with_mean
         self.with_std = with_std
         self.eps = eps
-        self.mean_: Optional[pd.Series] = None
-        self.std_: Optional[pd.Series] = None
+        self.mean_: pd.Series | None = None
+        self.std_: pd.Series | None = None
 
     def fit(
         self,
         df: pd.DataFrame,
-        target_cols: Optional[List[str]] = None,
-        feature_cols: Optional[List[str]] = None,
-    ) -> "StandardScaler":
+        target_cols: list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> StandardScaler:
         cols = self._resolve_columns(df)
         self.mean_ = df[cols].mean()
         self.std_ = df[cols].std().fillna(0.0)
@@ -107,13 +107,14 @@ class StandardScaler(Transform):
             df[cols] = df[cols] + self.mean_[cols].values
         return df
 
-    def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
+    def _resolve_columns(self, df: pd.DataFrame) -> list[str]:
         return _numeric_columns(self, df)
 
 
 # ============================================================================
 # RobustScaler  —  (x - median) / IQR
 # ============================================================================
+
 
 class RobustScaler(Transform):
     """Robust standardization using median and IQR.
@@ -134,10 +135,10 @@ class RobustScaler(Transform):
 
     def __init__(
         self,
-        columns: Optional[List[str]] = None,
+        columns: list[str] | None = None,
         with_centering: bool = True,
         with_scaling: bool = True,
-        quantile_range: Tuple[float, float] = (25.0, 75.0),
+        quantile_range: tuple[float, float] = (25.0, 75.0),
         eps: float = 1e-8,
     ) -> None:
         self.columns = columns
@@ -145,15 +146,15 @@ class RobustScaler(Transform):
         self.with_scaling = with_scaling
         self.quantile_range = quantile_range
         self.eps = eps
-        self.center_: Optional[pd.Series] = None
-        self.scale_: Optional[pd.Series] = None
+        self.center_: pd.Series | None = None
+        self.scale_: pd.Series | None = None
 
     def fit(
         self,
         df: pd.DataFrame,
-        target_cols: Optional[List[str]] = None,
-        feature_cols: Optional[List[str]] = None,
-    ) -> "RobustScaler":
+        target_cols: list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> RobustScaler:
         cols = self._resolve_columns(df)
         self.center_ = df[cols].median()
         lower = df[cols].quantile(self.quantile_range[0] / 100)
@@ -179,13 +180,14 @@ class RobustScaler(Transform):
             df[cols] = df[cols] + self.center_[cols].values
         return df
 
-    def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
+    def _resolve_columns(self, df: pd.DataFrame) -> list[str]:
         return _numeric_columns(self, df)
 
 
 # ============================================================================
 # Log1pTransform  —  log(1 + x)
 # ============================================================================
+
 
 class Log1pTransform(Transform):
     """Apply ``log(1 + x)`` transformation.
@@ -196,7 +198,7 @@ class Log1pTransform(Transform):
         Columns to transform.  When *None*, all numeric columns.
     """
 
-    def __init__(self, columns: Optional[List[str]] = None) -> None:
+    def __init__(self, columns: list[str] | None = None) -> None:
         self.columns = columns
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -211,13 +213,14 @@ class Log1pTransform(Transform):
         df[cols] = np.expm1(df[cols])
         return df
 
-    def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
+    def _resolve_columns(self, df: pd.DataFrame) -> list[str]:
         return _numeric_columns(self, df)
 
 
 # ============================================================================
 # BoxCoxTransform  —  Box-Cox power transform
 # ============================================================================
+
 
 class BoxCoxTransform(Transform):
     """Box-Cox power transform.
@@ -234,23 +237,23 @@ class BoxCoxTransform(Transform):
 
     def __init__(
         self,
-        columns: Optional[List[str]] = None,
-        lmbda: Optional[Union[float, Dict[str, float]]] = None,
+        columns: list[str] | None = None,
+        lmbda: float | dict[str, float] | None = None,
     ) -> None:
         self.columns = columns
         self.lmbda_input = lmbda
-        self.lmbda_: Dict[str, float] = {}
+        self.lmbda_: dict[str, float] = {}
 
     def fit(
         self,
         df: pd.DataFrame,
-        target_cols: Optional[List[str]] = None,
-        feature_cols: Optional[List[str]] = None,
-    ) -> "BoxCoxTransform":
+        target_cols: list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> BoxCoxTransform:
         try:
             from scipy import stats
-        except ImportError:
-            raise ImportError("BoxCoxTransform requires scipy.")
+        except ImportError as exc:
+            raise ImportError("BoxCoxTransform requires scipy.") from exc
 
         if self.lmbda_input is not None and isinstance(self.lmbda_input, dict):
             self.lmbda_ = dict(self.lmbda_input)
@@ -269,8 +272,8 @@ class BoxCoxTransform(Transform):
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         try:
             from scipy import stats
-        except ImportError:
-            raise ImportError("BoxCoxTransform requires scipy.")
+        except ImportError as exc:
+            raise ImportError("BoxCoxTransform requires scipy.") from exc
 
         cols = self._resolve_columns(df)
         df = df.copy()
@@ -294,13 +297,14 @@ class BoxCoxTransform(Transform):
                 df[col] = np.power(df[col] * lmbda + 1, 1.0 / lmbda)
         return df
 
-    def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
+    def _resolve_columns(self, df: pd.DataFrame) -> list[str]:
         return _numeric_columns(self, df)
 
 
 # ============================================================================
 # SelectColumns  — keep / drop columns
 # ============================================================================
+
 
 class SelectColumns(Transform):
     """Keep only specified columns or drop specified columns.
@@ -315,8 +319,8 @@ class SelectColumns(Transform):
 
     def __init__(
         self,
-        keep: Optional[List[str]] = None,
-        drop: Optional[List[str]] = None,
+        keep: list[str] | None = None,
+        drop: list[str] | None = None,
     ) -> None:
         if keep is not None and drop is not None:
             raise ValueError("Specify either keep or drop, not both.")
@@ -339,6 +343,7 @@ class SelectColumns(Transform):
 # DateFeatures  —  extract temporal features from a datetime column
 # ============================================================================
 
+
 class DateFeatures(Transform):
     """Add calendar features extracted from a datetime column.
 
@@ -357,8 +362,15 @@ class DateFeatures(Transform):
     """
 
     _VALID_FEATURES = {
-        "year", "month", "day", "dayofweek", "quarter",
-        "weekofyear", "is_month_start", "is_month_end", "season",
+        "year",
+        "month",
+        "day",
+        "dayofweek",
+        "quarter",
+        "weekofyear",
+        "is_month_start",
+        "is_month_end",
+        "season",
     }
 
     SEASON_MAP = {12: 0, 1: 0, 2: 0, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2, 9: 3, 10: 3, 11: 3}
@@ -366,7 +378,7 @@ class DateFeatures(Transform):
     def __init__(
         self,
         time_col: str,
-        features: Optional[List[str]] = None,
+        features: list[str] | None = None,
         drop_original: bool = False,
     ) -> None:
         self.time_col = time_col
@@ -406,6 +418,7 @@ class DateFeatures(Transform):
 # FeatureLag  —  add lagged versions of specified columns
 # ============================================================================
 
+
 class FeatureLag(Transform):
     """Add lagged values as new columns.
 
@@ -429,9 +442,9 @@ class FeatureLag(Transform):
 
     def __init__(
         self,
-        columns: List[str],
-        lags: List[int],
-        entity_col: Optional[str] = None,
+        columns: list[str],
+        lags: list[int],
+        entity_col: str | None = None,
         drop_na: bool = True,
         suffix: str = "_lag",
     ) -> None:
@@ -446,8 +459,11 @@ class FeatureLag(Transform):
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
         entity_col = self.entity_col or getattr(self, "_entity_col", None)
-        groups = (df.groupby(entity_col, observed=True, sort=False)
-                  if entity_col is not None and entity_col in df else df)
+        groups = (
+            df.groupby(entity_col, observed=True, sort=False)
+            if entity_col is not None and entity_col in df
+            else df
+        )
         lagged = []
         for col in self.columns:
             if col not in df:
@@ -468,6 +484,7 @@ class FeatureLag(Transform):
 # ============================================================================
 # SlidingWindow  —  converts 2-D DataFrame → 3-D numpy arrays
 # ============================================================================
+
 
 class SlidingWindow:
     """Convert a flat 2-D DataFrame into sliding-window 3-D arrays.
@@ -495,9 +512,17 @@ class SlidingWindow:
         ahead: int = 0,
         stride: int = 1,
     ) -> None:
-        for name, value, minimum in (("lookback", lookback, 1), ("horizon", horizon, 1),
-                                     ("stride", stride, 1), ("ahead", ahead, 0)):
-            if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < minimum:
+        for name, value, minimum in (
+            ("lookback", lookback, 1),
+            ("horizon", horizon, 1),
+            ("stride", stride, 1),
+            ("ahead", ahead, 0),
+        ):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, np.integer))
+                or value < minimum
+            ):
                 raise ValueError(f"{name} must be an integer >= {minimum}.")
         self.lookback = lookback
         self.horizon = horizon
@@ -507,14 +532,14 @@ class SlidingWindow:
     def apply(
         self,
         df: pd.DataFrame,
-        target_cols: List[str],
-        feature_cols: Optional[List[str]] = None,
-        time_col: Optional[str] = None,
-        entity_col: Optional[str] = None,
+        target_cols: list[str],
+        feature_cols: list[str] | None = None,
+        time_col: str | None = None,
+        entity_col: str | None = None,
         *,
-        history: Optional[pd.DataFrame] = None,
+        history: pd.DataFrame | None = None,
         in_frame_order: bool = False,
-    ) -> "WindowArrays":
+    ) -> WindowArrays:
         """Build windows independently per entity.
 
         History supplies inputs only. All target rows must come from df.
@@ -530,8 +555,7 @@ class SlidingWindow:
             feature_cols = _columns(feature_cols)
 
         offset = 0 if history is None else len(history)
-        rows = (pd.concat([history, df], ignore_index=True) if offset
-                else df.reset_index(drop=True))
+        rows = pd.concat([history, df], ignore_index=True) if offset else df.reset_index(drop=True)
         if entity_col is not None:
             if entity_col not in rows or rows[entity_col].isna().any():
                 raise ValueError(f"Missing entity column or identifier: {entity_col!r}.")
@@ -552,9 +576,9 @@ class SlidingWindow:
                 origins = origins[positions[origins] >= offset]
                 # A custom split can interleave context and evaluation rows.
                 if self.horizon > 1:
-                    valid = (positions[origins[:, None] + np.arange(self.horizon)] >= offset)
+                    valid = positions[origins[:, None] + np.arange(self.horizon)] >= offset
                     origins = origins[valid.all(axis=1)]
-            origins = origins[::self.stride]
+            origins = origins[:: self.stride]
             x_rows.append(positions[origins[:, None] - context + np.arange(self.lookback)])
             y_rows.append(positions[origins[:, None] + np.arange(self.horizon)])
 
@@ -566,13 +590,17 @@ class SlidingWindow:
 
         times = rows[time_col].array if time_col is not None else rows.index.to_numpy()
         first = y_rows[:, 0]
-        index = pd.DataFrame({
-            "entity": rows[entity_col].array[first] if entity_col is not None else [None] * len(first),
-            "as_of": times[x_rows[:, -1]],
-            "first_target_time": times[first],
-            "target_times": [tuple(times[indices]) for indices in y_rows],
-            "lead": [tuple(range(self.ahead + 1, self.ahead + self.horizon + 1))] * len(first),
-        })
+        index = pd.DataFrame(
+            {
+                "entity": (
+                    rows[entity_col].array[first] if entity_col is not None else [None] * len(first)
+                ),
+                "as_of": times[x_rows[:, -1]],
+                "first_target_time": times[first],
+                "target_times": [tuple(times[indices]) for indices in y_rows],
+                "lead": [tuple(range(self.ahead + 1, self.ahead + self.horizon + 1))] * len(first),
+            }
+        )
         return WindowArrays(
             x=rows[feature_cols].to_numpy(dtype=np.float32)[x_rows],
             y=rows[target_cols].to_numpy(dtype=np.float32)[y_rows],
@@ -584,7 +612,7 @@ class SlidingWindow:
     def apply_features_only(
         self,
         df: pd.DataFrame,
-        feature_cols: List[str],
+        feature_cols: list[str],
     ) -> np.ndarray:
         """Generate feature windows only (for inference where targets are unknown).
 
@@ -593,16 +621,19 @@ class SlidingWindow:
         np.ndarray
             Shape ``(N, lookback, n_features)``.
         """
-        X = []
+        features = []
         n = len(df)
         for i in range(0, n - self.lookback + 1, self.stride):
-            X.append(df[feature_cols].iloc[i:i + self.lookback].values)
-        return np.array(X, dtype=np.float32).reshape(len(X), self.lookback, len(feature_cols))
+            features.append(df[feature_cols].iloc[i : i + self.lookback].values)
+        return np.array(features, dtype=np.float32).reshape(
+            len(features), self.lookback, len(feature_cols)
+        )
 
 
 # ============================================================================
 # WindowArrays  —  result container for SlidingWindow
 # ============================================================================
+
 
 class WindowArrays:
     """Container for sliding-window output.
@@ -619,9 +650,9 @@ class WindowArrays:
         self,
         x: np.ndarray,
         y: np.ndarray,
-        feature_names: List[str],
-        target_names: List[str],
-        index: Optional[pd.DataFrame] = None,
+        feature_names: list[str],
+        target_names: list[str],
+        index: pd.DataFrame | None = None,
     ) -> None:
         self.index = index
         self.x = x

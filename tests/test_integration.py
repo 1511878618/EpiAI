@@ -1,26 +1,44 @@
 """Phase 7: Full integration — all three paradigms end-to-end."""
-import sys, os
-from io import StringIO
-src = os.path.join(os.path.dirname(__file__), "..", "src")
-sys.path.insert(0, src)
 
-from EpiAI.models import sklearn_models, ts_models, torch_models
-from EpiAI.models.registry import get, list_models
-from EpiAI.dataset import (
-    ForecastPipeline, CsvLoader, TimeSplit, EntitySplit, EntityTimeSplit,
-    Compose, StandardScaler, Log1pTransform, RobustScaler,
-    DateFeatures, FeatureLag, SlidingWindow,
-    TimeSeriesData, SplitResult,
-)
-from EpiAI.trainer import EpiAITrainer, TrainResult
+import os
+import sys
+from io import StringIO
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import numpy as np
 import pandas as pd
 
+from EpiAI.dataset import (
+    Compose,
+    CsvLoader,
+    DateFeatures,
+    EntitySplit,
+    EntityTimeSplit,
+    FeatureLag,
+    ForecastPipeline,
+    Log1pTransform,
+    RobustScaler,
+    SlidingWindow,
+    SplitResult,
+    StandardScaler,
+    TimeSeriesData,
+    TimeSplit,
+)
+from EpiAI.models import sklearn_models, torch_models, ts_models
+from EpiAI.models.registry import get, list_models
+from EpiAI.trainer import EpiAITrainer, TrainResult
+
+assert all(callable(cls) for cls in (EntitySplit, RobustScaler, SplitResult, TimeSeriesData))
+assert all(
+    module.__name__.startswith("EpiAI.models.")
+    for module in (sklearn_models, torch_models, ts_models)
+)
 print(f"Total registered models: {len(list_models())}")
 print(f"  torch:   {list_models('torch')}")
 print(f"  sklearn: {list_models('sklearn')}")
 print(f"  ts:      {list_models('ts')}")
+
 
 # ═══════════════════════════════════════════════════════════════════
 # Test 1: Pipeline — multi-entity, full transforms
@@ -28,11 +46,22 @@ print(f"  ts:      {list_models('ts')}")
 def sample_csv(areas=("上海", "北京", "广州")):
     rng = np.random.default_rng(12)
     months = pd.date_range("2004-01-01", periods=204, freq="MS")
-    frame = pd.concat([pd.DataFrame({
-        "province": area, "Year/Month": months, "登革热": rng.poisson(4+j, len(months)),
-        "乙脑": rng.poisson(2, len(months)), "t2m_mean": rng.normal(size=len(months)),
-        "tcc_mean": rng.uniform(size=len(months)),
-    }) for j, area in enumerate(areas)], ignore_index=True)
+    frame = pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "province": area,
+                    "Year/Month": months,
+                    "登革热": rng.poisson(4 + j, len(months)),
+                    "乙脑": rng.poisson(2, len(months)),
+                    "t2m_mean": rng.normal(size=len(months)),
+                    "tcc_mean": rng.uniform(size=len(months)),
+                }
+            )
+            for j, area in enumerate(areas)
+        ],
+        ignore_index=True,
+    )
     return StringIO(frame.to_csv(index=False))
 
 
@@ -44,12 +73,14 @@ pipeline = ForecastPipeline(
         entity_col="province",
     ),
     split=TimeSplit(train_ratio=0.6, val_ratio=0.2),
-    transforms=Compose([
-        Log1pTransform(columns=["登革热", "乙脑"]),
-        StandardScaler(columns=["t2m_mean", "tcc_mean"]),
-        DateFeatures(time_col="Year/Month", features=["month", "season"]),
-        FeatureLag(columns=['t2m_mean'], lags=[1, 3, 6], entity_col='province'),
-    ]),
+    transforms=Compose(
+        [
+            Log1pTransform(columns=["登革热", "乙脑"]),
+            StandardScaler(columns=["t2m_mean", "tcc_mean"]),
+            DateFeatures(time_col="Year/Month", features=["month", "season"]),
+            FeatureLag(columns=["t2m_mean"], lags=[1, 3, 6], entity_col="province"),
+        ]
+    ),
     window=SlidingWindow(lookback=12, horizon=3),
 )
 
@@ -62,8 +93,15 @@ assert bundle.get_y_series("train").shape[1] == 1  # flat series
 assert not np.isnan(bundle.train_x).any()
 assert not np.isnan(bundle.train_y).any()
 assert set(bundle.feature_names) == {
-    "乙脑", "t2m_mean", "tcc_mean", "month", "season",
-    "t2m_mean_lag_1", "t2m_mean_lag_3", "t2m_mean_lag_6"}
+    "乙脑",
+    "t2m_mean",
+    "tcc_mean",
+    "month",
+    "season",
+    "t2m_mean_lag_1",
+    "t2m_mean_lag_3",
+    "t2m_mean_lag_6",
+}
 print("✅ Test 1: Pipeline with full transforms OK")
 
 # ═══════════════════════════════════════════════════════════════════
@@ -71,10 +109,15 @@ print("✅ Test 1: Pipeline with full transforms OK")
 # ═══════════════════════════════════════════════════════════════════
 for name in ["RF", "linearreg", "SVR"]:
     model = get(name)(
-        input_dim=bundle.n_features, lookback=12, horizon=3, target_dim=1,
-        **({"rf_params": {"n_estimators": 30, "max_depth": 4}} if name == "RF"
-           else {"svm_params": {"kernel": "linear", "C": 0.1}} if name == "SVR"
-           else {}),
+        input_dim=bundle.n_features,
+        lookback=12,
+        horizon=3,
+        target_dim=1,
+        **(
+            {"rf_params": {"n_estimators": 30, "max_depth": 4}}
+            if name == "RF"
+            else {"svm_params": {"kernel": "linear", "C": 0.1}} if name == "SVR" else {}
+        ),
     )
     r = EpiAITrainer(model=model, verbose=False).fit(bundle)
     assert isinstance(r, TrainResult)
@@ -89,7 +132,10 @@ print("✅ Test 2: Sklearn models OK")
 # ═══════════════════════════════════════════════════════════════════
 for name, extra in [("ETS", {"seasonal_periods": 6, "seasonal": "add"})]:
     model = get(name)(
-        input_dim=bundle.n_features, lookback=12, horizon=3, target_dim=1,
+        input_dim=bundle.n_features,
+        lookback=12,
+        horizon=3,
+        target_dim=1,
         **extra,
     )
     try:
@@ -115,7 +161,8 @@ bq = ForecastPipeline.quick(
     target_cols="登革热",
     feature_cols=["t2m_mean"],
     entity_col="province",
-    lookback=4, horizon=1,
+    lookback=4,
+    horizon=1,
 )
 assert bq.train_x.shape[1] == 4
 assert bq.train_y.shape[1] == 1
@@ -125,17 +172,27 @@ print(f"✅ Test 4: Quick → {bq}")
 # Test 5: EntityTimeSplit
 # ═══════════════════════════════════════════════════════════════════
 pipe5 = ForecastPipeline(
-    loader=CsvLoader(time_col="Year/Month", target_cols=["登革热"],
-                     feature_cols=["t2m_mean"], entity_col="province"),
-    split=EntityTimeSplit({
-        "上海": ("2010-01", "2015-01"),
-        "北京": ("2010-01", "2015-01"),
-    }),
+    loader=CsvLoader(
+        time_col="Year/Month",
+        target_cols=["登革热"],
+        feature_cols=["t2m_mean"],
+        entity_col="province",
+    ),
+    split=EntityTimeSplit(
+        {
+            "上海": ("2010-01", "2015-01"),
+            "北京": ("2010-01", "2015-01"),
+        }
+    ),
     transforms=Compose([StandardScaler()]),
     window=SlidingWindow(lookback=6, horizon=2),
 )
 b5 = pipe5.run(sample_csv(("上海", "北京")))
-for idx, count in [(b5.train_index, 72-6-2+1), (b5.val_index, 60-2+1), (b5.test_index, 72-2+1)]:
+for idx, count in [
+    (b5.train_index, 72 - 6 - 2 + 1),
+    (b5.val_index, 60 - 2 + 1),
+    (b5.test_index, 72 - 2 + 1),
+]:
     assert idx.groupby("entity").size().to_dict() == {"上海": count, "北京": count}
 print(f"✅ Test 5: EntityTimeSplit → train={b5.n_train} val={b5.n_val} test={b5.n_test}")
 
@@ -165,8 +222,7 @@ print(f"✅ Test 7: Registry — torch={torch_n} sklearn={sklearn_n} ts={ts_n}  
 # Test 8: No-window pipeline still works
 # ═══════════════════════════════════════════════════════════════════
 p8 = ForecastPipeline(
-    loader=CsvLoader(time_col="Year/Month", target_cols=["登革热"],
-                     feature_cols=["t2m_mean"]),
+    loader=CsvLoader(time_col="Year/Month", target_cols=["登革热"], feature_cols=["t2m_mean"]),
     split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
     transforms=Compose([StandardScaler()]),
     window=None,

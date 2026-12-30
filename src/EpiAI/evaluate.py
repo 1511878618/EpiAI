@@ -22,9 +22,9 @@
                                  persist=True)
     print(report[["strategy", "model", "auc", "cutoff", "youden", "f1"]])
 """
+
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 
@@ -69,20 +69,24 @@ def warning_report(
         fa_rate, precision, recall, f1, n_alerts, n_events, tp, fp, fn, tn``
     """
     import warnings
+
     warnings.warn(
         "evaluate.warning_report() 已迁移为 ModelVault.evaluate_risk()："
         "评估档案（test_predictions/训练阈值基准）由 vault 自身维护，"
         "无需再传 vault/bundle/task。请直接调用 vault.evaluate_risk(...)。",
-        DeprecationWarning, stacklevel=2,
+        DeprecationWarning,
+        stacklevel=2,
     )
     if alert_method is not None or alert_level is not None:
         raise ValueError(
             "alert_method/alert_level 已废弃：校准语义下报警阈值由每个模型 "
             "Youden 校准得到（evaluate_risk 返回/固化 cutoff），"
-            "不再存在共用的统计预警阈值。请移除这两个参数。")
+            "不再存在共用的统计预警阈值。请移除这两个参数。"
+        )
     return vault.evaluate_risk(
-        method=method, level=level,
-        event_method=event_method, event_level=event_level,
+        method=method,
+        level=level,
+        event_method=event_method,
+        event_level=event_level,
         persist=persist,
     )
-

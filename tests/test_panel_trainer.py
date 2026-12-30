@@ -9,7 +9,12 @@ import pytest
 
 from EpiAI import ForecastTask
 from EpiAI.dataset import (
-    DataFrameLoader, EntityTimeSplit, ForecastPipeline, SlidingWindow, StandardScaler, TimeSplit,
+    DataFrameLoader,
+    EntityTimeSplit,
+    ForecastPipeline,
+    SlidingWindow,
+    StandardScaler,
+    TimeSplit,
 )
 from EpiAI.inference import InferencePipeline, ModelVault
 from EpiAI.trainer import EpiAITrainer
@@ -42,11 +47,11 @@ class SingleTS:
     def paradigm(self):
         return "ts"
 
-    def fit_sequence(self, y, X, **kwargs):
+    def fit_sequence(self, y, x, **kwargs):
         assert y.ndim == 1
         self.last = y[-1]
 
-    def predict_sequence(self, y, X, **kwargs):
+    def predict_sequence(self, y, x, **kwargs):
         return self.last + np.arange(1, len(y) + 1)
 
 
@@ -54,10 +59,13 @@ DATES = pd.date_range("2015-01-01", periods=93, freq="MS")
 
 
 def panel(cities=("001", "002", "NA")):
-    data = pd.concat([
-        pd.DataFrame({"city": city, "month": DATES, "y": np.arange(len(DATES)) + 1000 * i})
-        for i, city in enumerate(cities, 1)
-    ], ignore_index=True)
+    data = pd.concat(
+        [
+            pd.DataFrame({"city": city, "month": DATES, "y": np.arange(len(DATES)) + 1000 * i})
+            for i, city in enumerate(cities, 1)
+        ],
+        ignore_index=True,
+    )
     return data.sample(frac=1, random_state=7).reset_index(drop=True)
 
 
@@ -94,11 +102,13 @@ def test_first_step_scores_every_test_month_and_full_windows_match_by_key():
 
 def test_unequal_boundaries_gap_and_stride():
     data = panel()
-    split = EntityTimeSplit({
-        "001": (DATES[55], DATES[74]),
-        "002": (DATES[60], DATES[82]),
-        "NA": (DATES[68], DATES[-1]),
-    })
+    split = EntityTimeSplit(
+        {
+            "001": (DATES[55], DATES[74]),
+            "002": (DATES[60], DATES[82]),
+            "NA": (DATES[68], DATES[-1]),
+        }
+    )
     bundle = build(data, split=split, ahead=2, stride=2)
     result = EpiAITrainer(Trend(ahead=2)).fit(bundle)
     assert result.metrics.loc[0, "MAE"] == 0
@@ -154,7 +164,7 @@ def test_pipeline_per_entity_prediction_after_save(tmp_path):
 def test_vault_reloads_boundaries_and_forecasts_from_local_end(tmp_path, monkeypatch):
     data = panel()
     data = data.loc[(data.city != "001") | (data.month < DATES[-2])]
-    split = EntityTimeSplit({city: (DATES[55], DATES[74]) for city in data.city.unique()})
+    split = EntityTimeSplit(dict.fromkeys(data.city.unique(), (DATES[55], DATES[74])))
     task = ForecastTask(data, "y", time_col="month", entity_col="city", freq="MS", split=split)
     bundle = build(data, split=TimeSplit(train_ratio=1.0))
     result = EpiAITrainer(Trend()).fit_full(bundle)
@@ -162,6 +172,7 @@ def test_vault_reloads_boundaries_and_forecasts_from_local_end(tmp_path, monkeyp
     vault.set_task_archive(task, data)
     vault.phase = "full"
     vault.test_predictions["trend"] = data.iloc[:10].copy()
+
     # Exercise CSV-only environments, including codes with leading zeros and "NA".
     def no_parquet(*args, **kwargs):
         raise ImportError
@@ -177,7 +188,10 @@ def test_vault_reloads_boundaries_and_forecasts_from_local_end(tmp_path, monkeyp
         loaded.predict()
     with pytest.raises(ValueError, match="unknown"):
         loaded.predict(entity="unknown")
-    for city, next_value, next_date in (("001", 1091, DATES[-2]), ("002", 2093, DATES[-1] + pd.offsets.MonthBegin())):
+    for city, next_value, next_date in (
+        ("001", 1091, DATES[-2]),
+        ("002", 2093, DATES[-1] + pd.offsets.MonthBegin()),
+    ):
         forecast = loaded.predict(horizon=2, entity=city)
         assert forecast.city.tolist() == [city, city]
         assert forecast.trend.tolist() == [next_value, next_value + 1]
@@ -193,7 +207,10 @@ def test_inference_reads_legacy_zip_without_entity_metadata(tmp_path):
     bundle = build(data)
     result = EpiAITrainer(Trend()).fit(bundle)
     inferer = InferencePipeline.from_train_result_with_bundle(result, bundle)
-    with ZipFile(inferer.save(tmp_path / "new.zip")) as src, ZipFile(tmp_path / "legacy.zip", "w") as dst:
+    with (
+        ZipFile(inferer.save(tmp_path / "new.zip")) as src,
+        ZipFile(tmp_path / "legacy.zip", "w") as dst,
+    ):
         config = json.loads(src.read("config.json"))
         config.pop("entity_col")
         config.pop("time_col")
@@ -211,13 +228,18 @@ def test_compare_rf_and_refit_from_archive(tmp_path, entity_col, n):
     """Exercise the registered model and public API with core dependencies only."""
     if entity_col:
         data = panel()
-        split = EntityTimeSplit({city: (DATES[55], DATES[74]) for city in data.city.unique()})
+        split = EntityTimeSplit(dict.fromkeys(data.city.unique(), (DATES[55], DATES[74])))
     else:
         data = panel(("001",)).drop(columns="city")
         split = TimeSplit(train_end=DATES[55], val_end=DATES[74])
     task = ForecastTask(
-        data, "y", time_col="month", entity_col=entity_col, freq="MS",
-        split=split, transforms=[StandardScaler()],
+        data,
+        "y",
+        time_col="month",
+        entity_col=entity_col,
+        freq="MS",
+        split=split,
+        transforms=[StandardScaler()],
     )
     vault = task.compare(["RF"], keep_eval_weights=True, skip_on_error=False)
     keys = ["month", "city"] if entity_col else ["month"]
@@ -225,7 +247,9 @@ def test_compare_rf_and_refit_from_archive(tmp_path, entity_col, n):
     assert len(scores) == vault.metrics.loc["RF", "n"] == n
     np.testing.assert_allclose(scores.y_true, scores.y, atol=1e-3)
     np.testing.assert_allclose(
-        (scores.y_true - scores.y_pred).abs().mean(), vault.metrics.loc["RF", "MAE"], rtol=1e-5,
+        (scores.y_true - scores.y_pred).abs().mean(),
+        vault.metrics.loc["RF", "MAE"],
+        rtol=1e-5,
     )
 
     loaded = ModelVault.load(vault.save(tmp_path / "rf"))

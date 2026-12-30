@@ -7,6 +7,7 @@
     vault.predict() / feed() / save()  # 在线运行；server 端 load vault
 DeploymentRuntime 仅为兼容壳。
 """
+
 import json
 import os
 import sys
@@ -19,7 +20,7 @@ import pytest
 
 from EpiAI import ForecastTask
 from EpiAI.dataset import TimeSplit
-from EpiAI.inference import ModelVault, DeploymentRuntime
+from EpiAI.inference import DeploymentRuntime, ModelVault
 
 
 def _make_data(n=96, seed=0):
@@ -52,13 +53,14 @@ def eval_vault(task):
 
 # ── compare 建档 / phase ─────────────────────────────────────
 
+
 def test_compare_creates_archive_only(task):
     """compare 后 phase=eval：只有档案（metrics/test_predictions/config/data），
     运行区 models 默认为空（评估权重不留）。"""
     vault = task.compare(["sf_naive", "linearreg"])
     assert vault.phase == "eval"
-    assert vault.models == {}                       # 运行区空
-    assert "sf_naive" in vault.metrics.index        # 评估档案在
+    assert vault.models == {}  # 运行区空
+    assert "sf_naive" in vault.metrics.index  # 评估档案在
     assert vault.test_predictions.keys() >= {"sf_naive", "linearreg"}
     assert vault.config["freq"] == "MS"
     assert len(vault.data_table) == len(task.data)  # 全量数据已接管
@@ -73,6 +75,7 @@ def test_eval_phase_predict_rejected(eval_vault):
 
 
 # ── fit_full 原地升级 ───────────────────────────────────────
+
 
 def test_fit_full_upgrade_then_predict(eval_vault, tmp_path):
     """fit_full 后 phase=full、运行区=全量权重，可直接 predict 且无 NaN。"""
@@ -106,6 +109,7 @@ def test_task_fit_full_independent_returns_full_vault(task, tmp_path):
 
 # ── 档案离线预警评估（AUC 等）───────────────────────────────
 
+
 def test_evaluate_risk_on_archive(eval_vault):
     """evaluate_risk 直接消费 compare 档案，输出逐模型 AUC 指标。"""
     r = eval_vault.evaluate_risk(method="quantile", level=0.90)
@@ -117,12 +121,12 @@ def test_evaluate_risk_on_archive(eval_vault):
 
 # ── feed / save / load ──────────────────────────────────────
 
+
 def test_feed_then_predict(eval_vault):
     eval_vault.fit_full(["linearreg"])
     n0 = len(eval_vault.data_table)
     last = eval_vault.data_table["time"].iloc[-1]
-    new_row = pd.DataFrame({"time": [last + pd.DateOffset(months=1)],
-                            "cases": [500.0]})
+    new_row = pd.DataFrame({"time": [last + pd.DateOffset(months=1)], "cases": [500.0]})
     eval_vault.feed(new_row)
     assert len(eval_vault.data_table) == n0 + 1
     rep = eval_vault.predict(horizon=2)
@@ -146,9 +150,15 @@ def test_save_load_roundtrip(eval_vault, tmp_path):
 def test_legacy_runtime_dir_loadable(tmp_path):
     """旧 DeploymentRuntime 目录（runtime_meta.json + vault/）仍可加载。"""
     data = _make_data(n=60)
-    task = ForecastTask(data=data, target="cases", time_col="time", freq="MS",
-                        horizon=3, lookback=6,
-                        split=TimeSplit(train_ratio=0.7, val_ratio=0.15))
+    task = ForecastTask(
+        data=data,
+        target="cases",
+        time_col="time",
+        freq="MS",
+        horizon=3,
+        lookback=6,
+        split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
+    )
     vault = task.fit_full(["sf_naive"])
 
     old_dir = tmp_path / "old_runtime"
@@ -156,10 +166,16 @@ def test_legacy_runtime_dir_loadable(tmp_path):
     # 模拟旧 runtime 布局
     vault.save(str(old_dir / "vault"))
     data.to_csv(old_dir / "data_table.csv", index=False)
-    (old_dir / "runtime_meta.json").write_text(json.dumps({
-        "time_col": "time", "time_unit": "MS", "strict": True,
-        "history_end_time": str(pd.Timestamp(data["time"].iloc[-1])),
-    }))
+    (old_dir / "runtime_meta.json").write_text(
+        json.dumps(
+            {
+                "time_col": "time",
+                "time_unit": "MS",
+                "strict": True,
+                "history_end_time": str(pd.Timestamp(data["time"].iloc[-1])),
+            }
+        )
+    )
     loaded = DeploymentRuntime.load(str(old_dir))
     assert loaded.phase == "legacy"
     assert "sf_naive" in loaded.models
@@ -169,12 +185,19 @@ def test_legacy_runtime_dir_loadable(tmp_path):
 
 # ── 缓存隔离 ────────────────────────────────────────────────
 
+
 def test_fit_full_cache_independent_from_compare(eval_vault, tmp_path):
     """fit_full 缓存 (name.full.pkl) 与 compare 缓存 (name.pkl) 互不干扰。"""
     cache_dir = tmp_path / "cache"
-    task = ForecastTask(data=_make_data(), target="cases", time_col="time",
-                        freq="MS", horizon=3, lookback=6,
-                        split=TimeSplit(train_ratio=0.7, val_ratio=0.15))
+    task = ForecastTask(
+        data=_make_data(),
+        target="cases",
+        time_col="time",
+        freq="MS",
+        horizon=3,
+        lookback=6,
+        split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
+    )
     task.compare(["sf_naive"], cache_dir=str(cache_dir))
     task.fit_full(["sf_naive"], cache_dir=str(cache_dir))
     files = sorted(p.name for p in cache_dir.glob("*.pkl"))

@@ -17,8 +17,8 @@
     print(rule.report(report))
 """
 
+from .rules import RISK_ACTIONS, RISK_COLORS, RISK_LABELS, WarningRule
 from .scorer import RiskScorer
-from .rules import WarningRule, RISK_LABELS, RISK_COLORS, RISK_ACTIONS
 
 __all__ = [
     "RiskScorer",

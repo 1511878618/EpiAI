@@ -8,13 +8,12 @@ and every splitter / transform consumes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
 
-def _columns(names) -> List[str]:
+def _columns(names) -> list[str]:
     if names is None:
         return []
     if isinstance(names, str):
@@ -26,10 +25,10 @@ def validate_panel(
     frame: pd.DataFrame,
     *,
     time_col: str,
-    entity_col: Optional[str] = None,
+    entity_col: str | None = None,
     target_cols=None,
     feature_cols=None,
-    freq: Optional[str] = None,
+    freq: str | None = None,
 ) -> pd.DataFrame:
     """Return a sorted copy with one observation per entity and timestamp.
 
@@ -73,8 +72,11 @@ def validate_panel(
         df[name] = values
     df = df.sort_values(time_col, kind="stable").reset_index(drop=True)
     if freq is not None:
-        groups = ([(None, df)] if entity_col is None else
-                  df.groupby(entity_col, observed=True, sort=False))
+        groups = (
+            [(None, df)]
+            if entity_col is None
+            else df.groupby(entity_col, observed=True, sort=False)
+        )
         for entity, group in groups:
             actual = pd.DatetimeIndex(group[time_col])
             expected = pd.date_range(actual[0], periods=len(actual), freq=freq)
@@ -89,6 +91,7 @@ def validate_panel(
 # ============================================================================
 # TimeSeriesData
 # ============================================================================
+
 
 @dataclass
 class TimeSeriesData:
@@ -118,11 +121,11 @@ class TimeSeriesData:
 
     df: pd.DataFrame
     time_col: str
-    target_cols: List[str]
-    feature_cols: List[str]
-    entity_col: Optional[str] = None
-    entity_values: Optional[List[str]] = None
-    covariates: Optional[Dict[str, pd.DataFrame]] = None
+    target_cols: list[str]
+    feature_cols: list[str]
+    entity_col: str | None = None
+    entity_values: list[str] | None = None
+    covariates: dict[str, pd.DataFrame] | None = None
     metadata: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -133,10 +136,16 @@ class TimeSeriesData:
             raise ValueError(f"Columns not found: {missing}")
         if self.entity_col is not None or self.metadata.get("freq") is not None:
             # Legacy tensor files can represent missing readings as NaNs.
-            check_values = (self.entity_col is not None and
-                            self.metadata.get("loader") in {"csv", "dataframe", "parquet", "feather"})
+            check_values = self.entity_col is not None and self.metadata.get("loader") in {
+                "csv",
+                "dataframe",
+                "parquet",
+                "feather",
+            }
             self.df = validate_panel(
-                self.df, time_col=self.time_col, entity_col=self.entity_col,
+                self.df,
+                time_col=self.time_col,
+                entity_col=self.entity_col,
                 target_cols=self.target_cols if check_values else None,
                 feature_cols=self.feature_cols if check_values else None,
                 freq=self.metadata.get("freq"),
@@ -148,7 +157,7 @@ class TimeSeriesData:
         if self.entity_col is not None:
             self.entity_values = sorted(self.df[self.entity_col].unique())
 
-    def select_entities(self, entities) -> "TimeSeriesData":
+    def select_entities(self, entities) -> TimeSeriesData:
         """Subset a panel while keeping the original keys and column mapping."""
         if self.entity_col is None:
             raise ValueError("select_entities requires an entity column.")
@@ -159,7 +168,8 @@ class TimeSeriesData:
         if unknown:
             raise ValueError(f"Unknown entities: {unknown}")
         return replace(
-            self, df=self.df.loc[self.df[self.entity_col].isin(names)],
+            self,
+            df=self.df.loc[self.df[self.entity_col].isin(names)],
             metadata=self.metadata.copy(),
         )
 
@@ -188,6 +198,7 @@ class TimeSeriesData:
 # SplitResult
 # ============================================================================
 
+
 @dataclass
 class SplitResult:
     """Holds the result of applying a SplitStrategy.
@@ -214,9 +225,9 @@ class SplitResult:
     train_idx: np.ndarray
     val_idx: np.ndarray
     test_idx: np.ndarray
-    train_data: Optional[pd.DataFrame] = None
-    val_data: Optional[pd.DataFrame] = None
-    test_data: Optional[pd.DataFrame] = None
+    train_data: pd.DataFrame | None = None
+    val_data: pd.DataFrame | None = None
+    test_data: pd.DataFrame | None = None
 
     @property
     def n_train(self) -> int:
@@ -235,6 +246,7 @@ class SplitResult:
 # WindowBundle — output of the sliding-window transform
 # ============================================================================
 
+
 @dataclass
 class WindowBundle:
     """Container for sliding-window arrays, one per split.
@@ -244,23 +256,23 @@ class WindowBundle:
     target.
     """
 
-    train_x: Optional[np.ndarray] = None
-    train_y: Optional[np.ndarray] = None
-    train_x_mark: Optional[np.ndarray] = None
-    train_y_mark: Optional[np.ndarray] = None
+    train_x: np.ndarray | None = None
+    train_y: np.ndarray | None = None
+    train_x_mark: np.ndarray | None = None
+    train_y_mark: np.ndarray | None = None
 
-    val_x: Optional[np.ndarray] = None
-    val_y: Optional[np.ndarray] = None
-    val_x_mark: Optional[np.ndarray] = None
-    val_y_mark: Optional[np.ndarray] = None
+    val_x: np.ndarray | None = None
+    val_y: np.ndarray | None = None
+    val_x_mark: np.ndarray | None = None
+    val_y_mark: np.ndarray | None = None
 
-    test_x: Optional[np.ndarray] = None
-    test_y: Optional[np.ndarray] = None
-    test_x_mark: Optional[np.ndarray] = None
-    test_y_mark: Optional[np.ndarray] = None
+    test_x: np.ndarray | None = None
+    test_y: np.ndarray | None = None
+    test_x_mark: np.ndarray | None = None
+    test_y_mark: np.ndarray | None = None
 
-    x_scaler: Optional[object] = None
-    y_scaler: Optional[object] = None
+    x_scaler: object | None = None
+    y_scaler: object | None = None
 
 
 __all__ = [

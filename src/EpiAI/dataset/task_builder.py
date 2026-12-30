@@ -4,8 +4,6 @@ Build x/y tensors from the feature dimension of a raw (time, city, feature) tens
 
 from __future__ import annotations
 
-from typing import Optional
-
 import torch
 
 from .containers import DiseaseTensorData
@@ -33,11 +31,11 @@ class FeatureTaskBuilder:
         self,
         target_feature_names: list[str],
         input_feature_mode: InputFeatureMode = "exclude_targets",
-        input_feature_names: Optional[list[str]] = None,
-        mark_feature_names: Optional[list[str]] = None,
-        label_len: Optional[int] = None,
+        input_feature_names: list[str] | None = None,
+        mark_feature_names: list[str] | None = None,
+        label_len: int | None = None,
         remove_mark_from_input: bool = True,
-    ) -> tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor], dict]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, dict]:
         tensor = torch.as_tensor(self.raw_data.tensor, dtype=torch.float32)
         coords = self.raw_data.coords
 

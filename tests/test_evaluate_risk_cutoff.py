@@ -7,8 +7,8 @@
   feed() / predict() / 模型重训均不改变已固化的 cutoff；
 - predict() 对已校准策略输出 0/1（pred > 模型专属 cutoff），未校准模型显式 NaN。
 """
+
 import copy
-import json
 import os
 import sys
 
@@ -22,9 +22,26 @@ from EpiAI import ForecastTask
 from EpiAI.dataset import TimeSplit
 from EpiAI.inference import ModelVault
 
-COLS = ["strategy", "model", "auc", "cutoff", "youden", "sens", "spec",
-        "hit_rate", "fa_rate", "precision", "recall", "f1",
-        "n_alerts", "n_events", "tp", "fp", "fn", "tn"]
+COLS = [
+    "strategy",
+    "model",
+    "auc",
+    "cutoff",
+    "youden",
+    "sens",
+    "spec",
+    "hit_rate",
+    "fa_rate",
+    "precision",
+    "recall",
+    "f1",
+    "n_alerts",
+    "n_events",
+    "tp",
+    "fp",
+    "fn",
+    "tn",
+]
 
 
 def _archive_vault() -> ModelVault:
@@ -38,26 +55,31 @@ def _archive_vault() -> ModelVault:
     """
     vault = ModelVault({}, pd.DataFrame(), None)
     vault.config = {
-        "time_col": "time", "targets": ["cases"], "freq": "MS",
+        "time_col": "time",
+        "targets": ["cases"],
+        "freq": "MS",
         "split": {"train_end": "2015-01-01", "val_end": None},
     }
-    vault.data_table = pd.DataFrame({
-        "time": pd.date_range("2014-01-01", periods=12, freq="MS"),
-        "cases": np.arange(1, 13, dtype=float),
-    })
+    vault.data_table = pd.DataFrame(
+        {
+            "time": pd.date_range("2014-01-01", periods=12, freq="MS"),
+            "cases": np.arange(1, 13, dtype=float),
+        }
+    )
     vault._sync_time_state()
     times = pd.date_range("2015-01-01", periods=6, freq="MS")
     y_true = [10, 20, 80, 90, 30, 40]
     vault.test_predictions = {
         "calib_perfect": pd.DataFrame(
-            {"time": times, "y_true": y_true, "y_pred": [15, 25, 60, 95, 20, 35]}),
+            {"time": times, "y_true": y_true, "y_pred": [15, 25, 60, 95, 20, 35]}
+        ),
         "calib_weak": pd.DataFrame(
-            {"time": times, "y_true": y_true, "y_pred": [10, 15, 55, 100, 12, 30]}),
-        "calib_constant": pd.DataFrame(
-            {"time": times, "y_true": y_true, "y_pred": [50] * 6}),
+            {"time": times, "y_true": y_true, "y_pred": [10, 15, 55, 100, 12, 30]}
+        ),
+        "calib_constant": pd.DataFrame({"time": times, "y_true": y_true, "y_pred": [50] * 6}),
         "calib_noevent": pd.DataFrame(
-            {"time": times, "y_true": [1, 2, 3, 4, 5, 6],
-             "y_pred": [2, 3, 4, 5, 6, 7]}),
+            {"time": times, "y_true": [1, 2, 3, 4, 5, 6], "y_pred": [2, 3, 4, 5, 6, 7]}
+        ),
     }
     return vault
 
@@ -78,6 +100,7 @@ def _sanitize(spec: str) -> str:
 
 # ── 校准正确性 ──────────────────────────────────────────────
 
+
 def test_evaluate_risk_youden_cutoff_per_model():
     """每模型按 Youden 校准出不同的专属 cutoff；指标在最优工作点上。"""
     v = _archive_vault()
@@ -88,7 +111,7 @@ def test_evaluate_risk_youden_cutoff_per_model():
 
     p = r[r["model"] == "calib_perfect"].iloc[0]
     assert p["cutoff"] == pytest.approx(35)
-    assert p["youden"] == pytest.approx(1.0)     # sens=1 spec=1
+    assert p["youden"] == pytest.approx(1.0)  # sens=1 spec=1
     assert p["sens"] == pytest.approx(1.0)
     assert p["spec"] == pytest.approx(1.0)
     assert p["auc"] == pytest.approx(1.0)
@@ -101,7 +124,7 @@ def test_evaluate_risk_youden_cutoff_per_model():
     assert (p["tp"], p["fp"], p["fn"], p["tn"]) == (2, 0, 0, 4)
 
     w = r[r["model"] == "calib_weak"].iloc[0]
-    assert w["cutoff"] == pytest.approx(30)      # 与 perfect 不同 → 逐模型校准
+    assert w["cutoff"] == pytest.approx(30)  # 与 perfect 不同 → 逐模型校准
     assert w["youden"] == pytest.approx(1.0)
 
     # 默认 persist=False：不写 risk_cutoffs
@@ -116,7 +139,7 @@ def test_evaluate_risk_constant_and_noevent_models():
     c = r[r["model"] == "calib_constant"].iloc[0]
     assert c["cutoff"] == pytest.approx(50)
     assert c["youden"] == pytest.approx(0.0)
-    assert c["sens"] == pytest.approx(0.0)       # 常数 50 > 50 恒假 → 从不报警
+    assert c["sens"] == pytest.approx(0.0)  # 常数 50 > 50 恒假 → 从不报警
     assert c["spec"] == pytest.approx(1.0)
 
     ne = r[r["model"] == "calib_noevent"].iloc[0]
@@ -124,11 +147,19 @@ def test_evaluate_risk_constant_and_noevent_models():
     assert ne["n_events"] == 0
 
     # 固化表：无事件模型不写入
-    assert set(v.risk_cutoffs["threshold_50"]) == {
-        "calib_perfect", "calib_weak", "calib_constant"}
+    assert set(v.risk_cutoffs["threshold_50"]) == {"calib_perfect", "calib_weak", "calib_constant"}
     rec = v.risk_cutoffs["threshold_50"]["calib_perfect"]
-    for key in ("cutoff", "youden", "sens", "spec", "auc",
-                "event_method", "event_level", "event_threshold", "estimated_at"):
+    for key in (
+        "cutoff",
+        "youden",
+        "sens",
+        "spec",
+        "auc",
+        "event_method",
+        "event_level",
+        "event_threshold",
+        "estimated_at",
+    ):
         assert key in rec
     assert rec["event_method"] == "threshold"
     assert rec["event_level"] == pytest.approx(50)
@@ -146,7 +177,8 @@ def test_evaluate_risk_multistrategy_and_legacy_kwargs():
     np.testing.assert_allclose(
         np.asarray(r2["cutoff"]),
         np.asarray(r[r["strategy"] == "threshold_50"]["cutoff"]),
-        equal_nan=True)
+        equal_nan=True,
+    )
 
 
 def test_evaluate_risk_bad_spec_raises():
@@ -158,6 +190,7 @@ def test_evaluate_risk_bad_spec_raises():
 
 
 # ── 冻结语义 / 生命周期 ────────────────────────────────────
+
 
 def test_cutoff_frozen_until_explicit_persist():
     """feed / 非 persist 评估都不改动已固化 cutoff；显式 persist 才更新。"""
@@ -180,14 +213,15 @@ def test_cutoff_frozen_until_explicit_persist():
     assert "threshold_80" in v.risk_cutoffs
 
     # 显式重估同策略 → cutoff 以最新 persist 为准
-    v.test_predictions["calib_perfect"] = pd.DataFrame({
-        "time": pd.date_range("2015-01-01", periods=6, freq="MS"),
-        "y_true": [10, 20, 80, 90, 30, 40],
-        "y_pred": [15, 25, 60, 95, 20, 55],      # 高分点 35 → 55
-    })
+    v.test_predictions["calib_perfect"] = pd.DataFrame(
+        {
+            "time": pd.date_range("2015-01-01", periods=6, freq="MS"),
+            "y_true": [10, 20, 80, 90, 30, 40],
+            "y_pred": [15, 25, 60, 95, 20, 55],  # 高分点 35 → 55
+        }
+    )
     v.evaluate_risk(risk="threshold@50", persist=True)
-    assert (v.risk_cutoffs["threshold_50"]["calib_perfect"]["cutoff"]
-            == pytest.approx(55))
+    assert v.risk_cutoffs["threshold_50"]["calib_perfect"]["cutoff"] == pytest.approx(55)
 
 
 def test_risk_cutoffs_save_load_roundtrip(tmp_path):
@@ -205,12 +239,19 @@ def test_risk_cutoffs_save_load_roundtrip(tmp_path):
 
 # ── 端到端：compare → 校准固化 → fit_full → predict 0/1 ─────
 
+
 def test_compare_persist_fitfull_predict_binary(tmp_path):
     """真实链路：cutoff 固化后 predict 输出 0/1 报警列（pred > 模型专属 cutoff）。"""
     data = _make_data()
-    task = ForecastTask(data=data, target="cases", time_col="time", freq="MS",
-                        horizon=3, lookback=6,
-                        split=TimeSplit(train_ratio=0.7, val_ratio=0.15))
+    task = ForecastTask(
+        data=data,
+        target="cases",
+        time_col="time",
+        freq="MS",
+        horizon=3,
+        lookback=6,
+        split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
+    )
     vault = task.compare(["sf_naive", "linearreg"])
 
     # 用测试段真实值选一个不会退化的 threshold 级别
@@ -241,17 +282,22 @@ def test_compare_persist_fitfull_predict_binary(tmp_path):
 
     # feed 不改变 cutoff：追加一行后预测列判定规则不变
     last = data["time"].iloc[-1]
-    vault.feed(pd.DataFrame({"time": [last + pd.DateOffset(months=1)],
-                             "cases": [500.0]}))
+    vault.feed(pd.DataFrame({"time": [last + pd.DateOffset(months=1)], "cases": [500.0]}))
     assert vault.risk_cutoffs[sname]["linearreg"]["cutoff"] == cutoff
 
 
 def test_legacy_scorer_fallback_when_no_cutoff():
     """无校准档案时，attach_risk 的旧统计阈值判定原样保留（向后兼容）。"""
     data = _make_data(n=72)
-    task = ForecastTask(data=data, target="cases", time_col="time", freq="MS",
-                        horizon=3, lookback=6,
-                        split=TimeSplit(train_ratio=0.7, val_ratio=0.15))
+    task = ForecastTask(
+        data=data,
+        target="cases",
+        time_col="time",
+        freq="MS",
+        horizon=3,
+        lookback=6,
+        split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
+    )
     vault = task.compare(["linearreg"])
     vault.fit_full(["linearreg"])
     vault.attach_risk("quantile@0.90")
@@ -259,4 +305,4 @@ def test_legacy_scorer_fallback_when_no_cutoff():
     col = "linearreg_quantile_0_90"
     assert col in rep.columns
     assert np.all(np.isin(np.asarray(rep[col]), [0, 1]))  # 旧判定：int 0/1
-    assert vault.risk_cutoffs == {}                        # 未校准 → 无 cutoff 表
+    assert vault.risk_cutoffs == {}  # 未校准 → 无 cutoff 表

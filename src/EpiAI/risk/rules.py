@@ -7,13 +7,11 @@
     - ``mean``     : 取平均风险（偏平滑）
     - ``consensus``: 至少 N 个模型同意才升级（避免单模型误报）
 """
-from __future__ import annotations
 
-from typing import Literal
+from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-
 
 # ── 风险等级标签 ─────────────────────────────────────────────
 
@@ -84,17 +82,13 @@ class WarningRule:
 
         # ── 升级标记（连续 N 个月高风险） ────────────────────
         high_series = (result["综合风险"] >= 2).astype(int)
-        streak = high_series.groupby(
-            (high_series != high_series.shift()).cumsum()
-        ).cumsum()
+        streak = high_series.groupby((high_series != high_series.shift()).cumsum()).cumsum()
         result["升级标记"] = ""
         for i in range(self.escalation_months - 1, len(streak)):
             if streak.iloc[i] >= self.escalation_months:
                 prev = result["综合风险"].iloc[i]
                 label = RISK_LABELS.get(prev, str(prev))
-                result["升级标记"].iloc[i] = (
-                    f"连续{self.escalation_months}个月{label}风险，请注意"
-                )
+                result["升级标记"].iloc[i] = f"连续{self.escalation_months}个月{label}风险，请注意"
 
         return result
 

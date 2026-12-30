@@ -12,17 +12,17 @@ the model's ``paradigm()``:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from EpiAI.models.base import BaseForecaster
 
-
 # =====================================================================
 # TrainResult
 # =====================================================================
+
 
 @dataclass
 class TrainResult:
@@ -52,9 +52,9 @@ class TrainResult:
     model: BaseForecaster
     predictions: np.ndarray
     metrics: pd.DataFrame
-    history: Optional[dict] = None
-    prediction_index: Optional[pd.DataFrame] = None
-    actuals: Optional[np.ndarray] = None
+    history: dict | None = None
+    prediction_index: pd.DataFrame | None = None
+    actuals: np.ndarray | None = None
 
     def __repr__(self) -> str:
         return (
@@ -67,6 +67,7 @@ class TrainResult:
 # =====================================================================
 # EpiAITrainer
 # =====================================================================
+
 
 class EpiAITrainer:
     """Unified trainer that auto-routes by model paradigm.
@@ -95,8 +96,8 @@ class EpiAITrainer:
         self,
         model: BaseForecaster,
         loss=None,
-        optimizer_config: Optional[dict] = None,
-        early_stopping_config: Optional[dict] = None,
+        optimizer_config: dict | None = None,
+        early_stopping_config: dict | None = None,
         device: str = "auto",
         verbose: bool = True,
     ) -> None:
@@ -175,9 +176,7 @@ class EpiAITrainer:
         return TrainResult(
             model=self.model,
             predictions=np.empty((0,), dtype=np.float32),
-            metrics=pd.DataFrame(
-                columns=["target", "MAE", "RMSE", "MAPE", "R2", "PearsonR", "n"]
-            ),
+            metrics=pd.DataFrame(columns=["target", "MAE", "RMSE", "MAPE", "R2", "PearsonR", "n"]),
             history=getattr(self, "_history", None),
         )
 
@@ -194,8 +193,8 @@ class EpiAITrainer:
             import torch
             import torch.nn as nn
             from torch.utils.data import DataLoader, TensorDataset
-        except ImportError:
-            raise ImportError("PyTorch is required for torch-paradigm models.")
+        except ImportError as exc:
+            raise ImportError("PyTorch is required for torch-paradigm models.") from exc
 
         device = self._resolve_device()
         self._history = {"train_loss": [], "val_loss": []}
@@ -206,9 +205,7 @@ class EpiAITrainer:
         # Split optimizer_config into AdamW params vs training config
         _opt_keys = {"lr", "weight_decay", "betas", "eps", "amsgrad"}
         _opt_kw = {k: v for k, v in self.optimizer_config.items() if k in _opt_keys}
-        optimizer = torch.optim.AdamW(
-            model.parameters(), **_opt_kw if _opt_kw else {"lr": 1e-3}
-        )
+        optimizer = torch.optim.AdamW(model.parameters(), **_opt_kw if _opt_kw else {"lr": 1e-3})
         early_stopper = self._make_early_stopper()
 
         batch_size = self.optimizer_config.get("batch_size", 32)
@@ -230,19 +227,14 @@ class EpiAITrainer:
 
         max_epochs = self.optimizer_config.get("max_epochs", 50)
         for epoch in range(1, max_epochs + 1):
-            train_loss = self._train_epoch(
-                model, train_loader, loss_fn, optimizer, device
-            )
+            train_loss = self._train_epoch(model, train_loader, loss_fn, optimizer, device)
             val_loss = self._eval_epoch(model, val_loader, loss_fn, device)
 
             self._history["train_loss"].append(train_loss)
             self._history["val_loss"].append(val_loss)
 
             if self.verbose:
-                print(
-                    f"Epoch [{epoch}/{max_epochs}] "
-                    f"train={train_loss:.6f} val={val_loss:.6f}"
-                )
+                print(f"Epoch [{epoch}/{max_epochs}] " f"train={train_loss:.6f} val={val_loss:.6f}")
 
             early_stopper.step(val_loss, model)
             if early_stopper.should_stop:
@@ -263,8 +255,8 @@ class EpiAITrainer:
             import torch
             import torch.nn as nn
             from torch.utils.data import DataLoader, TensorDataset
-        except ImportError:
-            raise ImportError("PyTorch is required for torch-paradigm models.")
+        except ImportError as exc:
+            raise ImportError("PyTorch is required for torch-paradigm models.") from exc
 
         device = self._resolve_device()
         self._history = {"train_loss": []}
@@ -274,9 +266,7 @@ class EpiAITrainer:
 
         _opt_keys = {"lr", "weight_decay", "betas", "eps", "amsgrad"}
         _opt_kw = {k: v for k, v in self.optimizer_config.items() if k in _opt_keys}
-        optimizer = torch.optim.AdamW(
-            model.parameters(), **_opt_kw if _opt_kw else {"lr": 1e-3}
-        )
+        optimizer = torch.optim.AdamW(model.parameters(), **_opt_kw if _opt_kw else {"lr": 1e-3})
 
         batch_size = self.optimizer_config.get("batch_size", 32)
         train_loader = DataLoader(
@@ -290,9 +280,7 @@ class EpiAITrainer:
 
         max_epochs = self.optimizer_config.get("max_epochs", 50)
         for epoch in range(1, max_epochs + 1):
-            train_loss = self._train_epoch(
-                model, train_loader, loss_fn, optimizer, device
-            )
+            train_loss = self._train_epoch(model, train_loader, loss_fn, optimizer, device)
             self._history["train_loss"].append(train_loss)
             if self.verbose:
                 print(f"Epoch [{epoch}/{max_epochs}] train={train_loss:.6f}")
@@ -362,21 +350,21 @@ class EpiAITrainer:
             _keep = [c for c in bundle.feature_names if c not in _overlap]
             if _keep:
                 _idx = [bundle.feature_names.index(c) for c in _keep]
-                X_train = bundle.get_X_series("train")[:, _idx]
-                X_test = bundle.get_X_series("test")[:, _idx]
+                x_train = bundle.get_X_series("train")[:, _idx]
+                x_test = bundle.get_X_series("test")[:, _idx]
                 # Merge val X into train X
                 if bundle.val_df is not None:
-                    X_val = bundle.get_X_series("val")[:, _idx]
-                    X_train = np.concatenate([X_train, X_val])
+                    x_val = bundle.get_X_series("val")[:, _idx]
+                    x_train = np.concatenate([x_train, x_val])
             else:
-                X_train = X_test = None
+                x_train = x_test = None
         else:
-            X_train = bundle.get_X_series("train") if bundle.feature_names else None
-            X_test = bundle.get_X_series("test") if bundle.feature_names else None
+            x_train = bundle.get_X_series("train") if bundle.feature_names else None
+            x_test = bundle.get_X_series("test") if bundle.feature_names else None
             # Merge val X into train X
-            if bundle.val_df is not None and X_train is not None:
-                X_val = bundle.get_X_series("val")
-                X_train = np.concatenate([X_train, X_val])
+            if bundle.val_df is not None and x_train is not None:
+                x_val = bundle.get_X_series("val")
+                x_train = np.concatenate([x_train, x_val])
         # ── 验证集已合入训练集，train 与 test 直接相邻 ──────────
 
         # 为所有 TS 模型设置 _last_ds（供 DeploymentRuntime 使用）
@@ -398,12 +386,14 @@ class EpiAITrainer:
 
         # Drop X if the model does not support exogenous features
         if not getattr(self.model, "exogenous_supported", False):
-            X_train = X_test = None
+            x_train = x_test = None
 
         # Fit and predict
-        self.model.fit_sequence(y_train, X_train, dates=train_dates)
+        self.model.fit_sequence(y_train, x_train, dates=train_dates)
         preds = self.model.predict_sequence(
-            y_test, X_test, update_state=False,
+            y_test,
+            x_test,
+            update_state=False,
             dates=test_dates,
         )
 
@@ -421,11 +411,13 @@ class EpiAITrainer:
         # Some TS models forecast the holdout at once, others update
         # after each step. A shared as_of date would mislabel one of them.
         col = bundle.entity_col
-        index = pd.DataFrame({
-            "entity": bundle.test_df[col].to_numpy() if col else None,
-            "as_of": pd.NaT,
-            "first_target_time": pd.to_datetime(bundle.test_df[bundle.time_col]).array,
-        })
+        index = pd.DataFrame(
+            {
+                "entity": bundle.test_df[col].to_numpy() if col else None,
+                "as_of": pd.NaT,
+                "first_target_time": pd.to_datetime(bundle.test_df[bundle.time_col]).array,
+            }
+        )
         return self._build_result(bundle, preds, bundle.get_y_series("test"), index)
 
     def _fit_ts_full(self, bundle):
@@ -440,18 +432,18 @@ class EpiAITrainer:
             dates = None
 
         # 外生变量准备：剔除与目标重叠的自回归列；无外生支持的模型置空
-        X_train = bundle.get_X_series("train") if bundle.feature_names else None
-        if X_train is not None:
+        x_train = bundle.get_X_series("train") if bundle.feature_names else None
+        if x_train is not None:
             _overlap = set(bundle.feature_names) & set(bundle.target_names)
             if _overlap:
                 _keep = [c for c in bundle.feature_names if c not in _overlap]
                 if _keep:
                     _idx = [bundle.feature_names.index(c) for c in _keep]
-                    X_train = X_train[:, _idx]
+                    x_train = x_train[:, _idx]
                 else:
-                    X_train = None
-        if X_train is not None and not getattr(self.model, "exogenous_supported", False):
-            X_train = None
+                    x_train = None
+        if x_train is not None and not getattr(self.model, "exogenous_supported", False):
+            x_train = None
 
         n_targets = len(bundle.target_names)
         sup = getattr(self.model, "target_dim_supported", 1)
@@ -464,7 +456,7 @@ class EpiAITrainer:
                 f"train one model per target."
             )
 
-        self.model.fit_sequence(y_train, X_train, dates=dates)
+        self.model.fit_sequence(y_train, x_train, dates=dates)
         if dates is not None and len(dates) > 0:
             self.model._last_ds = pd.to_datetime(dates[-1])
         return self._empty_result()
@@ -486,8 +478,10 @@ class EpiAITrainer:
     def _build_result(self, bundle, predictions, y_true, index) -> TrainResult:
         predictions = np.asarray(predictions)
         n, outputs = len(index), len(bundle.target_names)
-        if predictions.ndim != 3 or predictions.shape[0] != n or (
-            predictions.shape[1] < 1 or predictions.shape[2] != outputs
+        if (
+            predictions.ndim != 3
+            or predictions.shape[0] != n
+            or (predictions.shape[1] < 1 or predictions.shape[2] != outputs)
         ):
             raise ValueError(
                 f"Expected predictions shaped ({n}, horizon, {outputs}), "
@@ -497,7 +491,10 @@ class EpiAITrainer:
             raise ValueError(f"Expected observations shaped ({n}, {outputs}), got {y_true.shape}.")
         actuals = y_true.copy()
         predictions = inverse_predictions(
-            predictions, bundle.target_names, bundle.transforms, y_true=actuals,
+            predictions,
+            bundle.target_names,
+            bundle.transforms,
+            y_true=actuals,
         )
         return TrainResult(
             model=self.model,
@@ -513,6 +510,7 @@ class EpiAITrainer:
             return self.device
         try:
             import torch
+
             if torch.cuda.is_available():
                 return "cuda"
             elif torch.backends.mps.is_available():
@@ -523,10 +521,12 @@ class EpiAITrainer:
 
     def _make_early_stopper(self):
         from .train import EarlyStopping
+
         return EarlyStopping(**self.early_stopping_config)
 
     def _train_epoch(self, model, loader, loss_fn, optimizer, device):
         import torch
+
         model.train()
         total_loss, total = 0.0, 0
         for x, y in loader:
@@ -546,6 +546,7 @@ class EpiAITrainer:
     def _eval_epoch(self, model, loader, loss_fn, device):
         model.eval()
         import torch
+
         total_loss, total = 0.0, 0
         with torch.no_grad():
             for x, y in loader:
@@ -558,11 +559,12 @@ class EpiAITrainer:
 
 # ── Shared inverse helper (used by Trainer and InferencePipeline) ──
 
+
 def inverse_predictions(
     predictions: np.ndarray,
-    target_names: List[str],
+    target_names: list[str],
     transforms: Any,
-    y_true: Optional[np.ndarray] = None,
+    y_true: np.ndarray | None = None,
 ) -> np.ndarray:
     """Inverse-transform predictions per target column.
 
@@ -608,16 +610,33 @@ def _compute_metrics(y_true, y_pred, target_names) -> pd.DataFrame:
         yt = y_true[:, i]
         error = yp - yt
         mae = float(np.mean(np.abs(error)))
-        rmse = float(np.sqrt(np.mean(error ** 2)))
+        rmse = float(np.sqrt(np.mean(error**2)))
         nonzero = yt != 0
-        mape = float(np.mean(np.abs(error[nonzero] / yt[nonzero]))) * 100 if nonzero.sum() > 0 else np.nan
-        ss_res = np.sum(error ** 2)
+        mape = (
+            float(np.mean(np.abs(error[nonzero] / yt[nonzero]))) * 100
+            if nonzero.sum() > 0
+            else np.nan
+        )
+        ss_res = np.sum(error**2)
         ss_tot = np.sum((yt - np.mean(yt)) ** 2)
         r2 = float(1 - ss_res / ss_tot) if ss_tot != 0 else np.nan
-        corr = float(np.corrcoef(yt, yp)[0, 1]) if len(yt) >= 2 and np.std(yt) > 0 and np.std(yp) > 0 else np.nan
+        corr = (
+            float(np.corrcoef(yt, yp)[0, 1])
+            if len(yt) >= 2 and np.std(yt) > 0 and np.std(yp) > 0
+            else np.nan
+        )
 
-        rows.append({"target": tgt, "MAE": mae, "RMSE": rmse,
-                     "MAPE": mape, "R2": r2, "PearsonR": corr, "n": len(yt)})
+        rows.append(
+            {
+                "target": tgt,
+                "MAE": mae,
+                "RMSE": rmse,
+                "MAPE": mape,
+                "R2": r2,
+                "PearsonR": corr,
+                "n": len(yt),
+            }
+        )
     return pd.DataFrame(rows)
 
 

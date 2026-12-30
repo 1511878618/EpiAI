@@ -1,6 +1,7 @@
 """Public panel workflow with an actual, small sklearn random forest."""
-from hashlib import sha256
+
 import json
+from hashlib import sha256
 
 import numpy as np
 import pandas as pd
@@ -9,13 +10,12 @@ from sklearn.ensemble import RandomForestRegressor
 
 from EpiAI import BacktestResult, ForecastTask
 
-
 DATES = pd.date_range("2020-01-01", periods=36, freq="MS")
 CITIES = ("001", "NA")
 TARGETS = ["cases", "visits"]
 INPUTS = [*TARGETS, "temp"]
 KEY = ["entity", "as_of", "target_time", "step", "target"]
-RF = dict(n_estimators=5, random_state=17, n_jobs=1)
+RF = {"n_estimators": 5, "random_state": 17, "n_jobs": 1}
 PARAMS = {"RF": {"rf_params": RF}}
 
 
@@ -25,25 +25,52 @@ def _write_dataset(root, *, conflicting=False, report=True):
     for j, name in enumerate(CITIES):
         t = np.arange(len(DATES))
         cases = 1000 * j + (t * 7) % 13 + t // 4
-        frames.append(pd.DataFrame({
-            "city_id": name, "month": DATES, "cases": cases,
-            "visits": 500 + 2 * cases, "temp": 12 + t % 9,
-        }))
+        frames.append(
+            pd.DataFrame(
+                {
+                    "city_id": name,
+                    "month": DATES,
+                    "cases": cases,
+                    "visits": 500 + 2 * cases,
+                    "temp": 12 + t % 9,
+                }
+            )
+        )
         train, test = (23, 29) if conflicting and j else (20, 26)
-        rows.append(dict(city_id=name, start=DATES[0], end=DATES[-1], months=len(t),
-                         train_months=train, val_months=test-train, test_months=len(t)-test,
-                         val_start=DATES[train], test_start=DATES[test], status="PASS"))
+        rows.append(
+            {
+                "city_id": name,
+                "start": DATES[0],
+                "end": DATES[-1],
+                "months": len(t),
+                "train_months": train,
+                "val_months": test - train,
+                "test_months": len(t) - test,
+                "val_start": DATES[train],
+                "test_start": DATES[test],
+                "status": "PASS",
+            }
+        )
     original = pd.concat(frames, ignore_index=True)
     file = root / "panel.csv"
     original.sample(frac=1, random_state=19).to_csv(file, index=False)
     if report:
         pd.DataFrame(rows).to_csv(root / "quality_report.csv", index=False)
     pd.DataFrame({"column": original.columns}).to_csv(root / "feature_dictionary.csv", index=False)
-    card = dict(file=file.name, rows=len(original), columns=len(original.columns),
-                entities=2, time_col="month", entity_col="city_id", targets=TARGETS,
-                input_columns=INPUTS, freq="MS", window=dict(lookback=4, horizon=3),
-                split=dict(train=.6, val=.2),
-                provenance=dict(panel_sha256=sha256(file.read_bytes()).hexdigest()))
+    card = {
+        "file": file.name,
+        "rows": len(original),
+        "columns": len(original.columns),
+        "entities": 2,
+        "time_col": "month",
+        "entity_col": "city_id",
+        "targets": TARGETS,
+        "input_columns": INPUTS,
+        "freq": "MS",
+        "window": {"lookback": 4, "horizon": 3},
+        "split": {"train": 0.6, "val": 0.2},
+        "provenance": {"panel_sha256": sha256(file.read_bytes()).hexdigest()},
+    }
     (root / "dataset_card.json").write_text(json.dumps(card), encoding="utf-8")
     return original
 
@@ -110,15 +137,15 @@ def _reference_forecasts(task, mode):
             inputs = raw[owner][INPUTS].to_numpy(dtype="float32")
             targets = raw[owner][TARGETS].to_numpy(dtype="float32")
             for t in range(4, 20 - 3 + 1):
-                x.append(inputs[t-4:t].ravel())
-                y.append(targets[t:t+3].ravel())
+                x.append(inputs[t - 4 : t].ravel())
+                y.append(targets[t : t + 3].ravel())
         forest = RandomForestRegressor(**RF).fit(x, y)
         inputs = raw[city][INPUTS].to_numpy(dtype="float32")
         for t in range(26, 36):
-            pred = forest.predict([inputs[t-4:t].ravel()]).reshape(3, 2)
+            pred = forest.predict([inputs[t - 4 : t].ravel()]).reshape(3, 2)
             for lead, vector in enumerate(pred, 1):
-                for target, value in zip(TARGETS, vector):
-                    output[city, DATES[t-1], lead, target] = value
+                for target, value in zip(TARGETS, vector, strict=True):
+                    output[city, DATES[t - 1], lead, target] = value
     return output
 
 
@@ -126,8 +153,9 @@ def _reference_forecasts(task, mode):
 def test_rf_predictions_match_independently_constructed_windows(task, mode):
     ref = _reference_forecasts(task, mode)
     for coverage in ("complete", "first_step"):
-        result = task.backtest("RF", mode=mode, coverage=coverage, season=12,
-                               model_params=PARAMS, keep_models=True)
+        result = task.backtest(
+            "RF", mode=mode, coverage=coverage, season=12, model_params=PARAMS, keep_models=True
+        )
         assert isinstance(result, BacktestResult)
         assert len(result.predictors) == (1 if mode == "pooled" else 2)
         assert result.metadata["coverage"] == coverage
@@ -140,8 +168,11 @@ def test_rf_predictions_match_independently_constructed_windows(task, mode):
         score = result.scores(by=["city_id", "target", "step"])
         assert score.n.sum() == len(actual)
         for row in score.itertuples():
-            d = actual[(actual.entity == row.city_id) & (actual.target == row.target)
-                       & (actual.step == row.step)]
+            d = actual[
+                (actual.entity == row.city_id)
+                & (actual.target == row.target)
+                & (actual.step == row.step)
+            ]
             e = d.actual - d.prediction
             assert row.mae == pytest.approx(e.abs().mean())
             assert row.rmse == pytest.approx(np.sqrt((e**2).mean()))
@@ -160,8 +191,13 @@ def test_incompatible_dates_block_pooled_training_but_allow_local(tmp_path):
 
 
 def test_combining_modes_grouped_inputs_and_export_round_trip(task, tmp_path):
-    settings = dict(groups={"001": TARGETS, "NA": INPUTS}, season=12,
-                    model_params=PARAMS, standardize=True, keep_models=True)
+    settings = {
+        "groups": {"001": TARGETS, "NA": INPUTS},
+        "season": 12,
+        "model_params": PARAMS,
+        "standardize": True,
+        "keep_models": True,
+    }
     pooled = task.backtest("RF", **settings)
     local = task.backtest("RF", mode="local", **settings)
     combined = BacktestResult.combine([pooled, local])

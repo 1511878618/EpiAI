@@ -1,11 +1,13 @@
 """
 Type aliases shared across the package.
 """
+
 from __future__ import annotations
 
-from typing import Literal, Sequence, Union
+from collections.abc import Sequence
+from typing import Literal
 
-DimType = Union[int, Sequence[int], tuple[int, ...]]
+DimType = int | Sequence[int] | tuple[int, ...]
 InputFeatureMode = Literal["all", "exclude_targets", "explicit"]
 SplitMode = Literal["cutoff", "indices"]
 SplitBy = Literal["time", "city"]

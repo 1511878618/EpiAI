@@ -2,11 +2,13 @@
 
 No optional inference libraries or weights are loaded during registration.
 """
+
 from pathlib import Path
 
 import numpy as np
 
 from EpiAI import config
+
 from ..base import TSFMMixin
 from ..registry import register
 
@@ -29,17 +31,33 @@ class TSFMAdapter(TSFMMixin):
     past_covariates_supported = False
     future_covariates_supported = False
 
-    def __init__(self, *, model_path=None, revision="main", weights_dir=None,
-                 cache_dir=None, local_files_only=False, device="cpu",
-                 context_length=None, batch_size=16, num_samples=100,
-                 patch_size=32, frequency=1, trust_remote_code=False,
-                 clip_negative=False):
-        for name, value in [("batch_size", batch_size), ("num_samples", num_samples),
-                            ("patch_size", patch_size)]:
+    def __init__(
+        self,
+        *,
+        model_path=None,
+        revision="main",
+        weights_dir=None,
+        cache_dir=None,
+        local_files_only=False,
+        device="cpu",
+        context_length=None,
+        batch_size=16,
+        num_samples=100,
+        patch_size=32,
+        frequency=1,
+        trust_remote_code=False,
+        clip_negative=False,
+    ):
+        for name, value in [
+            ("batch_size", batch_size),
+            ("num_samples", num_samples),
+            ("patch_size", patch_size),
+        ]:
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
         if context_length is not None and (
-            not isinstance(context_length, int) or isinstance(context_length, bool)
+            not isinstance(context_length, int)
+            or isinstance(context_length, bool)
             or context_length < 1
         ):
             raise ValueError("context_length must be a positive integer")
@@ -79,18 +97,21 @@ class TSFMAdapter(TSFMMixin):
             raise ImportError("Install EpiAI[tsfm] to download pretrained weights") from exc
         # A revision-specific directory prevents one revision overwriting another.
         import hashlib
+
         revision_key = hashlib.sha256(self.revision.encode()).hexdigest()[:12]
-        destination = Path(local_dir).expanduser().resolve() if local_dir else (
-            self.weights_dir / self.model_name / revision_key
+        destination = (
+            Path(local_dir).expanduser().resolve()
+            if local_dir
+            else (self.weights_dir / self.model_name / revision_key)
         )
         import json
         import shutil
+
         marker = destination / ".epiai-checkpoint.json"
 
         def complete(files):
             return bool(files) and all(
-                (destination / name).is_file()
-                and (destination / name).stat().st_size == size
+                (destination / name).is_file() and (destination / name).stat().st_size == size
                 for name, size in files.items()
             )
 
@@ -98,8 +119,11 @@ class TSFMAdapter(TSFMMixin):
             if not marker.is_file():
                 raise FileNotFoundError(f"No verified offline checkpoint at {destination}")
             manifest = json.loads(marker.read_text())
-            if (manifest["repo_id"] != self.model_id or manifest["revision"] != self.revision
-                    or not complete(manifest["files"])):
+            if (
+                manifest["repo_id"] != self.model_id
+                or manifest["revision"] != self.revision
+                or not complete(manifest["files"])
+            ):
                 raise ValueError(f"Incomplete or mismatched offline checkpoint at {destination}")
         else:
             # Resolve a remote manifest before trusting HF's local fallback:
@@ -113,25 +137,40 @@ class TSFMAdapter(TSFMMixin):
             else:
                 # Adopt prior HF local-dir downloads only if every file's
                 # cached commit matches the resolved manifest.
-                metadata = [destination / ".cache/huggingface/download" / (name + ".metadata")
-                            for name in files]
-                same_commit = all(p.is_file() and p.read_text().splitlines()[0] == info.sha
-                                  for p in metadata)
+                metadata = [
+                    destination / ".cache/huggingface/download" / (name + ".metadata")
+                    for name in files
+                ]
+                same_commit = all(
+                    p.is_file() and p.read_text().splitlines()[0] == info.sha for p in metadata
+                )
             if not same_commit or not complete(files):
                 path = snapshot_download(
-                    repo_id=self.model_id, revision=info.sha,
-                    cache_dir=str(self.cache_dir), max_workers=2,
+                    repo_id=self.model_id,
+                    revision=info.sha,
+                    cache_dir=str(self.cache_dir),
+                    max_workers=2,
                 )
-                if not all((Path(path) / name).is_file()
-                           and (Path(path) / name).stat().st_size == size
-                           for name, size in files.items()):
+                if not all(
+                    (Path(path) / name).is_file() and (Path(path) / name).stat().st_size == size
+                    for name, size in files.items()
+                ):
                     raise RuntimeError(f"Incomplete cached snapshot for {self.model_id}")
                 shutil.copytree(path, destination, dirs_exist_ok=True)
             if not complete(files):
                 raise RuntimeError(f"Incomplete checkpoint download at {destination}")
             destination.mkdir(parents=True, exist_ok=True)
-            marker.write_text(json.dumps({"repo_id": self.model_id, "revision": self.revision,
-                                          "commit": info.sha, "files": files}, indent=2))
+            marker.write_text(
+                json.dumps(
+                    {
+                        "repo_id": self.model_id,
+                        "revision": self.revision,
+                        "commit": info.sha,
+                        "files": files,
+                    },
+                    indent=2,
+                )
+            )
         self._downloaded_path = destination
         return self._downloaded_path
 
@@ -147,6 +186,7 @@ class TSFMAdapter(TSFMMixin):
                 "TimeMoE requires trust_remote_code=True; review the pinned checkpoint code first"
             )
         from .backends import BACKENDS
+
         backend_cls = BACKENDS[self.family]
         # Check optional libraries before starting a potentially large download.
         backend_cls.check_dependencies()
@@ -195,22 +235,31 @@ class TSFMAdapter(TSFMMixin):
         keep = min(t, self.context_length) if self.context_length else t
         y = y[:, -keep:, :]
         past = past[:, -keep:, :] if past is not None else None
-        future = future[:, -(keep + horizon):, :] if future is not None else None
+        future = future[:, -(keep + horizon) :, :] if future is not None else None
         if self.family == "timemoe" and keep + horizon > 4096:
             raise ValueError("TimeMoE context_length + horizon must not exceed 4096")
         if self.family == "timesfm" and keep > 512:
-            raise ValueError("TimesFM v1 supports at most 512 context steps; set context_length<=512")
+            raise ValueError(
+                "TimesFM v1 supports at most 512 context steps; set context_length<=512"
+            )
         self.load_weights()
         parts = []
         for start in range(0, b, self.batch_size):
             sl = slice(start, start + self.batch_size)
-            part = np.asarray(self._backend.predict(
-                y[sl], horizon, past[sl] if past is not None else None,
-                future[sl] if future is not None else None,
-            ), dtype=np.float32)
+            part = np.asarray(
+                self._backend.predict(
+                    y[sl],
+                    horizon,
+                    past[sl] if past is not None else None,
+                    future[sl] if future is not None else None,
+                ),
+                dtype=np.float32,
+            )
             expected = (len(y[sl]), horizon, d)
             if part.shape != expected or not np.isfinite(part).all():
-                raise RuntimeError(f"Invalid {self.family} output: {part.shape}, expected finite {expected}")
+                raise RuntimeError(
+                    f"Invalid {self.family} output: {part.shape}, expected finite {expected}"
+                )
             parts.append(part)
         result = np.concatenate(parts)
         return np.maximum(result, 0) if self.clip_negative else result
@@ -233,12 +282,20 @@ VARIANTS = {
 for _name, (_family, _repo) in VARIANTS.items():
     _multi = _family == "moirai"
     _class_name = "".join(s.capitalize() for s in _name.split("_")) + "Forecaster"
-    _cls = type(_class_name, (TSFMAdapter,), {
-        "__module__": __name__, "model_name": _name, "family": _family,
-        "model_id": _repo, "target_dim_supported": "n" if _multi else 1,
-        "exogenous_supported": _multi, "past_covariates_supported": _multi,
-        "future_covariates_supported": _multi,
-    })
+    _cls = type(
+        _class_name,
+        (TSFMAdapter,),
+        {
+            "__module__": __name__,
+            "model_name": _name,
+            "family": _family,
+            "model_id": _repo,
+            "target_dim_supported": "n" if _multi else 1,
+            "exogenous_supported": _multi,
+            "past_covariates_supported": _multi,
+            "future_covariates_supported": _multi,
+        },
+    )
     globals()[_class_name] = register(_name)(_cls)
 
 
@@ -249,6 +306,7 @@ def download_models(names=None, **kwargs):
     downloads can catch errors per model and retry/report them explicitly.
     """
     from ..registry import get
+
     names = list(VARIANTS) if names is None else names
     if isinstance(names, str):
         names = [names]

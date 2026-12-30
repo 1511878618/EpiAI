@@ -1,19 +1,20 @@
 """
 Generic utilities that do not fit anywhere else.
 """
+
 from __future__ import annotations
 
+from collections.abc import Sequence
 
-from typing import Optional, Sequence
 import pandas as pd
-
 import torch
+
 
 def shuffle_training_data(
     train_input: torch.Tensor,
     train_target: torch.Tensor,
-    train_x_mark: Optional[torch.Tensor] = None,
-    train_y_mark: Optional[torch.Tensor] = None,
+    train_x_mark: torch.Tensor | None = None,
+    train_y_mark: torch.Tensor | None = None,
     seed: int = 42,
 ):
     """
@@ -47,14 +48,11 @@ def shuffle_training_data(
     return train_input, train_target, train_x_mark, train_y_mark
 
 
-
-
-
 def build_tensor_data_from_dataframe(
     df: pd.DataFrame,
     time_col: str = "Year/Month",
     city_col: str = "province",
-    feature_cols: Optional[Sequence[str]] = None,
+    feature_cols: Sequence[str] | None = None,
     sort_index: bool = True,
     dtype: torch.dtype = torch.float32,
     check_duplicates: bool = True,
@@ -101,7 +99,7 @@ def build_tensor_data_from_dataframe(
     Example
     -------
     data
-    
+
 
     save_dict = build_tensor_data_from_dataframe(
         df=data,
@@ -151,14 +149,12 @@ def build_tensor_data_from_dataframe(
     # -------------------------------------------------------------------------
     # Check missing values in selected columns.
     # -------------------------------------------------------------------------
-    if check_missing:
-        if df_selected[feature_cols].isnull().any().any():
-            missing_summary = df_selected[feature_cols].isnull().sum()
-            missing_summary = missing_summary[missing_summary > 0]
-            raise ValueError(
-                "Missing values detected in selected feature columns:\n"
-                f"{missing_summary}"
-            )
+    if check_missing and df_selected[feature_cols].isnull().any().any():
+        missing_summary = df_selected[feature_cols].isnull().sum()
+        missing_summary = missing_summary[missing_summary > 0]
+        raise ValueError(
+            "Missing values detected in selected feature columns:\n" f"{missing_summary}"
+        )
 
     # -------------------------------------------------------------------------
     # Convert to xarray with dimensions (time, city, feature).

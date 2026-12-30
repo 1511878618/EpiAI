@@ -9,10 +9,12 @@ LightGBM-based single-model time series forecaster.
 - 使用 MultiOutputRegressor 包装（LightGBM 不支持原生多输出回归）
 - 自动构造时序特征名
 """
+
 from __future__ import annotations
 
 import numpy as np
 from sklearn.multioutput import MultiOutputRegressor
+
 try:
     from lightgbm import LGBMRegressor
 except ImportError:
@@ -65,19 +67,19 @@ class LGBMSingleForecaster(SklearnMixin):
         self.flatten_feature_names = self._build_flatten_feature_names()
 
         if lgbm_params is None:
-            lgbm_params = dict(
-                n_estimators=20,
-                learning_rate=0.05,
-                max_depth=-1,
-                num_leaves=7,
-                subsample=0.8,
-                min_data_in_leaf=5,
-                min_child_samples=5,
-                colsample_bytree=0.8,
-                random_state=42,
-                verbosity=-1,
-                device='cpu',
-            )
+            lgbm_params = {
+                "n_estimators": 20,
+                "learning_rate": 0.05,
+                "max_depth": -1,
+                "num_leaves": 7,
+                "subsample": 0.8,
+                "min_data_in_leaf": 5,
+                "min_child_samples": 5,
+                "colsample_bytree": 0.8,
+                "random_state": 42,
+                "verbosity": -1,
+                "device": "cpu",
+            }
 
         self.model = MultiOutputRegressor(LGBMRegressor(**lgbm_params), n_jobs=-1)
 
@@ -93,17 +95,11 @@ class LGBMSingleForecaster(SklearnMixin):
     def _flatten_x(self, x):
         x = np.asarray(x, dtype=np.float32)
         if x.ndim != 3:
-            raise ValueError(
-                f"`x` must have shape (N, lookback, input_dim), got {x.shape}."
-            )
+            raise ValueError(f"`x` must have shape (N, lookback, input_dim), got {x.shape}.")
         if x.shape[1] != self.lookback:
-            raise ValueError(
-                f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}."
-            )
+            raise ValueError(f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}.")
         if x.shape[2] != self.input_dim:
-            raise ValueError(
-                f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}."
-            )
+            raise ValueError(f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}.")
         return x.reshape(x.shape[0], -1)
 
     def _prepare_y(self, y):
@@ -115,13 +111,9 @@ class LGBMSingleForecaster(SklearnMixin):
                 f"`y` must have shape (N, horizon) or (N, horizon, target_dim), got {y.shape}."
             )
         if y.shape[1] != self.horizon:
-            raise ValueError(
-                f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}."
-            )
+            raise ValueError(f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}.")
         if y.shape[2] != self.target_dim:
-            raise ValueError(
-                f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}."
-            )
+            raise ValueError(f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}.")
         return y
 
     def _prepare_output_index(self, horizon_idx=0, target_idx=0) -> int:
@@ -141,15 +133,15 @@ class LGBMSingleForecaster(SklearnMixin):
         注：MultiOutputRegressor 不支持 eval_set，
         `val_x` / `val_y` 保留仅用于接口一致性。
         """
-        X = self._flatten_x(x)
+        features = self._flatten_x(x)
         y = self._prepare_y(y)
         y_flat = y.reshape(y.shape[0], -1)
-        self.model.fit(X, y_flat)
+        self.model.fit(features, y_flat)
 
     def predict(self, x):
         """返回 preds: (N, horizon, target_dim)"""
-        X = self._flatten_x(x)
-        preds = self.model.predict(X)
+        features = self._flatten_x(x)
+        preds = self.model.predict(features)
         preds = np.asarray(preds, dtype=np.float32)
         if preds.ndim == 1:
             preds = preds[:, None]

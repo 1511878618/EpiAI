@@ -5,12 +5,12 @@ SVM-based single-model time series forecaster.
 from __future__ import annotations
 
 import numpy as np
-from sklearn.svm import SVR
 from sklearn.multioutput import MultiOutputRegressor
-
+from sklearn.svm import SVR
 
 from EpiAI.models.base import SklearnMixin
 from EpiAI.models.registry import register
+
 
 @register("SVR")
 class SVRForecaster(SklearnMixin):
@@ -54,14 +54,14 @@ class SVRForecaster(SklearnMixin):
         self.flatten_feature_names = self._build_flatten_feature_names()
 
         if svm_params is None:
-            svm_params = dict(
-                kernel="rbf",
-                C=1.0,
-                epsilon=0.1,
-                gamma="scale",
-                tol=1e-3,
-                max_iter=-1,
-            )
+            svm_params = {
+                "kernel": "rbf",
+                "C": 1.0,
+                "epsilon": 0.1,
+                "gamma": "scale",
+                "tol": 1e-3,
+                "max_iter": -1,
+            }
 
         base_estimator = SVR(**svm_params)
         self.model = MultiOutputRegressor(base_estimator, n_jobs=-1)
@@ -90,19 +90,13 @@ class SVRForecaster(SklearnMixin):
         x = np.asarray(x, dtype=np.float32)
 
         if x.ndim != 3:
-            raise ValueError(
-                f"`x` must have shape (N, lookback, input_dim), got {x.shape}."
-            )
+            raise ValueError(f"`x` must have shape (N, lookback, input_dim), got {x.shape}.")
 
         if x.shape[1] != self.lookback:
-            raise ValueError(
-                f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}."
-            )
+            raise ValueError(f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}.")
 
         if x.shape[2] != self.input_dim:
-            raise ValueError(
-                f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}."
-            )
+            raise ValueError(f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}.")
 
         return x.reshape(x.shape[0], -1)
 
@@ -118,14 +112,10 @@ class SVRForecaster(SklearnMixin):
             )
 
         if y.shape[1] != self.horizon:
-            raise ValueError(
-                f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}."
-            )
+            raise ValueError(f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}.")
 
         if y.shape[2] != self.target_dim:
-            raise ValueError(
-                f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}."
-            )
+            raise ValueError(f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}.")
 
         return y
 
@@ -148,19 +138,19 @@ class SVRForecaster(SklearnMixin):
 
         注：SVR 不支持 eval_set，val_x / val_y 保留仅用于接口一致性。
         """
-        X = self._flatten_x(x)
+        features = self._flatten_x(x)
         y = self._prepare_y(y)
         y_flat = y.reshape(y.shape[0], -1)
 
-        self.model.fit(X, y_flat)
+        self.model.fit(features, y_flat)
 
     def predict(self, x):
         """
         返回：
         - preds: (N, horizon, target_dim)
         """
-        X = self._flatten_x(x)
-        preds = self.model.predict(X)
+        features = self._flatten_x(x)
+        preds = self.model.predict(features)
         preds = np.asarray(preds, dtype=np.float32)
 
         if preds.ndim == 1:

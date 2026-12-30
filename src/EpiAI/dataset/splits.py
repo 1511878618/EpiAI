@@ -7,18 +7,16 @@ Every strategy returns a ``SplitResult`` containing the row indices
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple, Union
-
 import numpy as np
 import pandas as pd
 
 from .base import SplitStrategy
 from .container import SplitResult, TimeSeriesData
 
-
 # ============================================================================
 # TimeSplit  — split by a time threshold
 # ============================================================================
+
 
 class TimeSplit(SplitStrategy):
     """Split chronologically by time.
@@ -46,10 +44,10 @@ class TimeSplit(SplitStrategy):
 
     def __init__(
         self,
-        train_end: Optional[Union[str, pd.Timestamp]] = None,
-        val_end: Optional[Union[str, pd.Timestamp]] = None,
-        train_ratio: Optional[float] = None,
-        val_ratio: Optional[float] = None,
+        train_end: str | pd.Timestamp | None = None,
+        val_end: str | pd.Timestamp | None = None,
+        train_ratio: float | None = None,
+        val_ratio: float | None = None,
     ) -> None:
         self.train_end = pd.Timestamp(train_end) if train_end else None
         self.val_end = pd.Timestamp(val_end) if val_end else None
@@ -67,13 +65,16 @@ class TimeSplit(SplitStrategy):
                 raise ValueError("train_ratio must be in (0, 1].")
             if self.train_ratio == 1:
                 return NoSplit().split(data)
-            if self.val_ratio is not None and not 0 <= self.val_ratio <= 1 - self.train_ratio + 1e-12:
+            if (
+                self.val_ratio is not None
+                and not 0 <= self.val_ratio <= 1 - self.train_ratio + 1e-12
+            ):
                 raise ValueError("val_ratio must be nonnegative and train_ratio + val_ratio <= 1.")
 
             # The sorted data can have a different entity count at each date.
             # Compute both boundaries on the shared calendar before selecting rows.
             panel = data.entity_col is not None
-            positions = (pd.factorize(df[data.time_col])[0] if panel else np.arange(n))
+            positions = pd.factorize(df[data.time_col])[0] if panel else np.arange(n)
             periods = positions[-1] + 1 if n else 0
             start = max(1, int(periods * self.train_ratio + (1e-12 if panel else 0)))
             if self.val_ratio is None:
@@ -126,6 +127,7 @@ class TimeSplit(SplitStrategy):
 # EntitySplit  — split by entity (city / region)
 # ============================================================================
 
+
 class EntitySplit(SplitStrategy):
     """Split by entity column.  All time points of an entity stay together.
 
@@ -141,9 +143,9 @@ class EntitySplit(SplitStrategy):
 
     def __init__(
         self,
-        train_entities: List[str],
-        val_entities: List[str],
-        test_entities: List[str],
+        train_entities: list[str],
+        val_entities: list[str],
+        test_entities: list[str],
     ) -> None:
         self.train_entities = train_entities
         self.val_entities = val_entities
@@ -175,7 +177,7 @@ class EntitySplit(SplitStrategy):
 # EntityTimeSplit  — split per entity *and* per time threshold
 # ============================================================================
 
-EntityTimeMap = Dict[str, Tuple[str, str]]
+EntityTimeMap = dict[str, tuple[str, str]]
 
 
 class EntityTimeSplit(SplitStrategy):
@@ -196,15 +198,12 @@ class EntityTimeSplit(SplitStrategy):
 
     def __init__(self, split_map: EntityTimeMap) -> None:
         self.split_map = {
-            k: (pd.Timestamp(v0), pd.Timestamp(v1))
-            for k, (v0, v1) in split_map.items()
+            k: (pd.Timestamp(v0), pd.Timestamp(v1)) for k, (v0, v1) in split_map.items()
         }
 
     def split(self, data: TimeSeriesData) -> SplitResult:
         if data.entity_col is None:
-            raise ValueError(
-                "EntityTimeSplit requires an entity column."
-            )
+            raise ValueError("EntityTimeSplit requires an entity column.")
 
         df = data.df
         time_col = data.time_col
@@ -247,6 +246,7 @@ class EntityTimeSplit(SplitStrategy):
 # CustomIndexSplit  — user provides explicit integer indices
 # ============================================================================
 
+
 class CustomIndexSplit(SplitStrategy):
     """Use pre-computed train / val / test indices (e.g. from a previous
     run, from a file, or from scikit-learn's ``train_test_split``).
@@ -260,9 +260,9 @@ class CustomIndexSplit(SplitStrategy):
 
     def __init__(
         self,
-        train_idx: Union[List[int], np.ndarray],
-        val_idx: Union[List[int], np.ndarray],
-        test_idx: Union[List[int], np.ndarray],
+        train_idx: list[int] | np.ndarray,
+        val_idx: list[int] | np.ndarray,
+        test_idx: list[int] | np.ndarray,
     ) -> None:
         self.train_idx = np.asarray(train_idx)
         self.val_idx = np.asarray(val_idx)
@@ -280,9 +280,7 @@ class CustomIndexSplit(SplitStrategy):
             if idx.ndim != 1 or not np.issubdtype(idx.dtype, np.integer):
                 raise ValueError(f"{name}_idx must be a vector of integer positions.")
             if idx.min() < 0 or idx.max() >= n:
-                raise ValueError(
-                    f"{name}_idx has values outside [0, {n - 1}]"
-                )
+                raise ValueError(f"{name}_idx has values outside [0, {n - 1}]")
         rows = np.concatenate([self.train_idx, self.val_idx, self.test_idx])
         if len(rows) != len(np.unique(rows)):
             raise ValueError("A row cannot be repeated within or across splits.")
@@ -296,6 +294,7 @@ class CustomIndexSplit(SplitStrategy):
 # ============================================================================
 # NoSplit  — everything is training (for inference / full-fit)
 # ============================================================================
+
 
 class NoSplit(SplitStrategy):
     """Use all data as training (no validation or test)."""
@@ -312,6 +311,7 @@ class NoSplit(SplitStrategy):
 # ============================================================================
 # CrossValidationSplit — time-series aware cross-validation
 # ============================================================================
+
 
 class CrossValidationSplit(SplitStrategy):
     """Rolling-window cross-validation for time series.
@@ -336,9 +336,9 @@ class CrossValidationSplit(SplitStrategy):
     def __init__(
         self,
         n_splits: int = 5,
-        val_horizon: Optional[int] = None,
+        val_horizon: int | None = None,
         expanding: bool = True,
-        train_len: Optional[int] = None,
+        train_len: int | None = None,
     ) -> None:
         self.n_splits = n_splits
         self.val_horizon = val_horizon
@@ -350,8 +350,11 @@ class CrossValidationSplit(SplitStrategy):
 
     def folds(self, data: TimeSeriesData):
         """Yield splits in calendar steps, keeping simultaneous rows together."""
-        positions = (pd.factorize(data.df[data.time_col])[0]
-                     if data.entity_col is not None else np.arange(len(data.df)))
+        positions = (
+            pd.factorize(data.df[data.time_col])[0]
+            if data.entity_col is not None
+            else np.arange(len(data.df))
+        )
         n = positions[-1] + 1 if len(positions) else 0
         if self.n_splits < 1:
             raise ValueError("n_splits must be positive.")

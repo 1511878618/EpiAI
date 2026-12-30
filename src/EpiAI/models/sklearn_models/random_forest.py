@@ -5,6 +5,7 @@ Single-model Random Forest forecaster with SHAP explainability.
 from __future__ import annotations
 
 import numpy as np
+
 try:
     import shap
 except ImportError:
@@ -15,9 +16,9 @@ except ImportError:
     plt = None
 from sklearn.ensemble import RandomForestRegressor
 
-
 from EpiAI.models.base import SklearnMixin
 from EpiAI.models.registry import register
+
 
 @register("RF")
 class RandomForestForecaster(SklearnMixin):
@@ -61,15 +62,15 @@ class RandomForestForecaster(SklearnMixin):
         self.flatten_feature_names = self._build_flatten_feature_names()
 
         if rf_params is None:
-            rf_params = dict(
-                n_estimators=200,
-                max_depth=10,
-                min_samples_split=5,
-                min_samples_leaf=2,
-                max_features='sqrt',
-                random_state=42,
-                n_jobs=-1,
-            )
+            rf_params = {
+                "n_estimators": 200,
+                "max_depth": 10,
+                "min_samples_split": 5,
+                "min_samples_leaf": 2,
+                "max_features": "sqrt",
+                "random_state": 42,
+                "n_jobs": -1,
+            }
 
         self.model = RandomForestRegressor(**rf_params)
         self.explainer = None
@@ -98,19 +99,13 @@ class RandomForestForecaster(SklearnMixin):
         x = np.asarray(x, dtype=np.float32)
 
         if x.ndim != 3:
-            raise ValueError(
-                f"`x` must have shape (N, lookback, input_dim), got {x.shape}."
-            )
+            raise ValueError(f"`x` must have shape (N, lookback, input_dim), got {x.shape}.")
 
         if x.shape[1] != self.lookback:
-            raise ValueError(
-                f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}."
-            )
+            raise ValueError(f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}.")
 
         if x.shape[2] != self.input_dim:
-            raise ValueError(
-                f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}."
-            )
+            raise ValueError(f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}.")
 
         return x.reshape(x.shape[0], -1)
 
@@ -126,14 +121,10 @@ class RandomForestForecaster(SklearnMixin):
             )
 
         if y.shape[1] != self.horizon:
-            raise ValueError(
-                f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}."
-            )
+            raise ValueError(f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}.")
 
         if y.shape[2] != self.target_dim:
-            raise ValueError(
-                f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}."
-            )
+            raise ValueError(f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}.")
 
         return y
 
@@ -156,11 +147,11 @@ class RandomForestForecaster(SklearnMixin):
 
         注：RandomForestRegressor 不支持 eval_set，val_x/val_y 仅保留接口一致性。
         """
-        X = self._flatten_x(x)
+        features = self._flatten_x(x)
         y = self._prepare_y(y)
         y_flat = y.reshape(y.shape[0], -1)
 
-        self.model.fit(X, y_flat)
+        self.model.fit(features, y_flat)
 
         if shap is not None:
             self.explainer = shap.Explainer(self.model)
@@ -170,8 +161,8 @@ class RandomForestForecaster(SklearnMixin):
         返回：
         - preds: (N, horizon, target_dim)
         """
-        X = self._flatten_x(x)
-        preds = self.model.predict(X)
+        features = self._flatten_x(x)
+        preds = self.model.predict(features)
         preds = np.asarray(preds, dtype=np.float32)
 
         if preds.ndim == 1:

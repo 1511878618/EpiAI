@@ -8,10 +8,11 @@ Stage map
 - WindowedData        -> sliding-window samples
 - DatasetBundle       -> final bundle consumed by training / evaluation
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -38,6 +39,7 @@ class DiseaseTensorData:
         }
     }
     """
+
     tensor: torch.Tensor
     dims: object
     coords: dict
@@ -54,6 +56,7 @@ class CitySplitData:
     y_* : (time, city_split, target_dim)
     mark_*: (time, city_split, mark_dim) or None
     """
+
     x_train: torch.Tensor
     y_train: torch.Tensor
     x_val: torch.Tensor
@@ -62,13 +65,13 @@ class CitySplitData:
     y_test: torch.Tensor
 
     # Mark data support
-    mark_train: Optional[torch.Tensor] = None
-    mark_val: Optional[torch.Tensor] = None
-    mark_test: Optional[torch.Tensor] = None
+    mark_train: torch.Tensor | None = None
+    mark_val: torch.Tensor | None = None
+    mark_test: torch.Tensor | None = None
 
-    train_city_indices: Optional[list[int]] = None
-    val_city_indices: Optional[list[int]] = None
-    test_city_indices: Optional[list[int]] = None 
+    train_city_indices: list[int] | None = None
+    val_city_indices: list[int] | None = None
+    test_city_indices: list[int] | None = None
 
 
 @dataclass
@@ -87,37 +90,40 @@ class WindowedData:
     y_mark:
         (num_samples, label_len, city, mark_dim) or None
     """
+
     x: torch.Tensor
     y: torch.Tensor
-    x_mark: Optional[torch.Tensor] = None
-    y_mark: Optional[torch.Tensor] = None
+    x_mark: torch.Tensor | None = None
+    y_mark: torch.Tensor | None = None
+
 
 @dataclass
 class DatasetBundle:
     """
     Final dataset bundle for model training and evaluation.
     """
+
     train_input: torch.Tensor
     train_target: torch.Tensor
-    train_x_mark: Optional[torch.Tensor]
-    train_y_mark: Optional[torch.Tensor]
+    train_x_mark: torch.Tensor | None
+    train_y_mark: torch.Tensor | None
 
     val_input: torch.Tensor
     val_target: torch.Tensor
-    val_x_mark: Optional[torch.Tensor]
-    val_y_mark: Optional[torch.Tensor]
+    val_x_mark: torch.Tensor | None
+    val_y_mark: torch.Tensor | None
 
     test_input: torch.Tensor
     test_target: torch.Tensor
 
     raw_x: torch.Tensor
     raw_y: torch.Tensor
-    raw_mark: Optional[torch.Tensor]
+    raw_mark: torch.Tensor | None
 
     split_data: CitySplitData
 
-    x_normalizer: Optional["TensorStandardScaler"]
-    y_normalizer: Optional["TensorStandardScaler"]
+    x_normalizer: TensorStandardScaler | None
+    y_normalizer: TensorStandardScaler | None
 
     city_name_dict: dict[str, list[str]]
     all_city_names: list[str]
@@ -129,8 +135,9 @@ class DatasetBundle:
     target_feature_indices: list[int]
     mark_feature_names: list[str]
     mark_feature_indices: list[int]
-    test_x_mark: Optional[torch.Tensor] = None
-    test_y_mark: Optional[torch.Tensor] = None
+    test_x_mark: torch.Tensor | None = None
+    test_y_mark: torch.Tensor | None = None
+
 
 __all__ = [
     "DiseaseTensorData",

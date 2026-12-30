@@ -1,34 +1,55 @@
 import numpy as np
 
 
-def RSE(pred, true):
+def rse(pred, true):
     return np.sqrt(np.sum((true - pred) ** 2)) / np.sqrt(np.sum((true - true.mean()) ** 2))
 
 
-def CORR(pred, true):
+RSE = rse  # Backward-compatible name
+
+
+def corr(pred, true):
     u = ((true - true.mean(0)) * (pred - pred.mean(0))).sum(0)
     d = np.sqrt(((true - true.mean(0)) ** 2 * (pred - pred.mean(0)) ** 2).sum(0))
     return (u / d).mean(-1)
 
 
-def MAE(pred, true):
+CORR = corr  # Backward-compatible name
+
+
+def mae(pred, true):
     return np.mean(np.abs(true - pred))
 
 
-def MSE(pred, true):
+MAE = mae  # Backward-compatible name
+
+
+def mse(pred, true):
     return np.mean((true - pred) ** 2)
 
 
-def RMSE(pred, true):
+MSE = mse  # Backward-compatible name
+
+
+def rmse(pred, true):
     return np.sqrt(MSE(pred, true))
 
 
-def MAPE(pred, true):
+RMSE = rmse  # Backward-compatible name
+
+
+def mape(pred, true):
     return np.mean(np.abs((true - pred) / true))
 
 
-def MSPE(pred, true):
+MAPE = mape  # Backward-compatible name
+
+
+def mspe(pred, true):
     return np.mean(np.square((true - pred) / true))
+
+
+MSPE = mspe  # Backward-compatible name
 
 
 def metric(pred, true):

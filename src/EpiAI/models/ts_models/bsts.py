@@ -14,16 +14,19 @@ Reference:
   - Scott & Varian (2014), "Predicting the present with Bayesian structural
     time series"
 """
+
 from __future__ import annotations
 
 import numpy as np
 
+from EpiAI._compat import legacy_keywords
 from EpiAI.models.base import TSMixin
 from EpiAI.models.registry import register
 
 try:
     import pymc as pm
     import pytensor.tensor as pt
+
     _HAS_PYMC = True
 except ImportError:
     _HAS_PYMC = False
@@ -90,7 +93,8 @@ class BSTSForecaster(TSMixin):
 
     # ── Fit ─────────────────────────────────────────────────────
 
-    def fit_sequence(self, y_train, X_train=None, **kwargs):
+    @legacy_keywords(X_train="x_train")
+    def fit_sequence(self, y_train, x_train=None, **kwargs):
         """Fit BSTS with MCMC.
 
         Parameters
@@ -116,7 +120,7 @@ class BSTSForecaster(TSMixin):
         self._y_std = float(np.std(y)) or 1.0
         y_s = (y - self._y_mean) / self._y_std
 
-        with pm.Model() as model:
+        with pm.Model():
             σ_l = pm.HalfCauchy("sigma_level", 0.5)
             σ_s = pm.HalfCauchy("sigma_seasonal", 0.5)
             σ_o = pm.HalfCauchy("sigma_obs", 0.5)
@@ -132,19 +136,20 @@ class BSTSForecaster(TSMixin):
             pm.Normal("obs", mu=level + seasonal, sigma=σ_o, observed=y_s)
 
             self._trace = pm.sample(
-                draws=self.niter, tune=self.burn,
-                chains=self.chains, cores=1,
-                random_seed=42, progressbar=False,
+                draws=self.niter,
+                tune=self.burn,
+                chains=self.chains,
+                cores=1,
+                random_seed=42,
+                progressbar=False,
             )
 
     def _fit_mle(self, y):
         """Fallback: statsmodels MLE."""
-        from statsmodels.tsa.statespace.structural import \
-            UnobservedComponents
+        from statsmodels.tsa.statespace.structural import UnobservedComponents
+
         freq = self.seasonal_periods
-        ss_model = UnobservedComponents(
-            y, level=True,
-            seasonal=freq if freq > 1 else 0)
+        ss_model = UnobservedComponents(y, level=True, seasonal=freq if freq > 1 else 0)
         self._ss_result = ss_model.fit(method="powell", disp=False)
 
     # ── Prediction (MCMC projection, matching R's predict) ────
@@ -162,10 +167,10 @@ class BSTSForecaster(TSMixin):
         This matches R's ``predict(bsts_model, horizon=n, burn=B)$mean``.
         """
         tr = self._trace
-        draws = tr.posterior["level"].values          # (chain, draw, n_train)
-        σ_l = tr.posterior["sigma_level"].values      # (chain, draw)
-        σ_o = tr.posterior["sigma_obs"].values        # (chain, draw)
-        s = tr.posterior["s"].values                  # (chain, draw, 11)
+        draws = tr.posterior["level"].values  # (chain, draw, n_train)
+        σ_l = tr.posterior["sigma_level"].values  # (chain, draw)
+        σ_o = tr.posterior["sigma_obs"].values  # (chain, draw)
+        s = tr.posterior["s"].values  # (chain, draw, 11)
 
         n_ch, n_d, _ = draws.shape
         n_fcst = n
@@ -173,8 +178,7 @@ class BSTSForecaster(TSMixin):
         m = self.seasonal_periods
 
         # Build full seasonal (12 effects from 11)
-        s_full = np.concatenate(
-            [s, -s.sum(axis=-1, keepdims=True)], axis=-1)  # sum=0
+        s_full = np.concatenate([s, -s.sum(axis=-1, keepdims=True)], axis=-1)  # sum=0
 
         rng = np.random.default_rng(42)
         fcst_samples = np.zeros((n_ch * n_d, n_fcst))
@@ -199,8 +203,8 @@ class BSTSForecaster(TSMixin):
 
     # ── API ────────────────────────────────────────────────────
 
-    def predict_sequence(self, y_test, X_test=None,
-                         update_state=True, **kwargs):
+    @legacy_keywords(X_test="x_test")
+    def predict_sequence(self, y_test, x_test=None, update_state=True, **kwargs):
         """Predict on test sequence."""
         n_test = len(y_test)
         if _HAS_PYMC and self._trace is not None:
@@ -209,14 +213,14 @@ class BSTSForecaster(TSMixin):
             pred = self._predict_mle(n_test)
 
         if update_state:
-            y = np.concatenate(
-                [self._y_train, np.asarray(y_test, dtype=float).ravel()])
+            y = np.concatenate([self._y_train, np.asarray(y_test, dtype=float).ravel()])
             self._y_train = y
             self._n_train = len(y)
             self.fit_sequence(y)
         return pred
 
-    def forecast(self, n_periods: int, X_future=None, **kwargs):
+    @legacy_keywords(X_future="x_future")
+    def forecast(self, n_periods: int, x_future=None, **kwargs):
         """Forecast future values. Returns (n_periods, 1, 1)."""
         if _HAS_PYMC and self._trace is not None:
             pred = self._project_forward(n_periods)
@@ -246,8 +250,7 @@ class BSTSForecaster(TSMixin):
             s = tr.posterior["s"].values
 
             n_ch, n_d, _ = draws.shape
-            s_full = np.concatenate(
-                [s, -s.sum(axis=-1, keepdims=True)], axis=-1)
+            s_full = np.concatenate([s, -s.sum(axis=-1, keepdims=True)], axis=-1)
             m, n_train = self.seasonal_periods, self._n_train
 
             rng = np.random.default_rng(42)
@@ -258,9 +261,11 @@ class BSTSForecaster(TSMixin):
                     lv = draws[i, j, -1].item()
                     for h in range(n):
                         lv += rng.normal(0, σ_l[i, j].item())
-                        fcst[idx, h] = lv + s_full[i, j,
-                            (n_train + h) % m].item() + \
-                            rng.normal(0, σ_o[i, j].item())
+                        fcst[idx, h] = (
+                            lv
+                            + s_full[i, j, (n_train + h) % m].item()
+                            + rng.normal(0, σ_o[i, j].item())
+                        )
 
             fcst = fcst * self._y_std + self._y_mean
             if self.clip_negative:

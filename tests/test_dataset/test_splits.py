@@ -1,50 +1,57 @@
 """Phase 3 validation: SplitStrategy implementations."""
-import sys, os
-src = os.path.join(os.path.dirname(__file__), "..", "src")
-sys.path.insert(0, src)
 
-# Bypass __init__.py to avoid torch import
-init_py = os.path.join(src, "EpiAI", "dataset", "__init__.py")
-bak = init_py + ".bak"
-if os.path.exists(init_py):
-    os.rename(init_py, bak)
+import os
+import sys
 
-try:
-    from EpiAI.dataset.container import TimeSeriesData, SplitResult
-    from EpiAI.dataset.splits import (
-        TimeSplit, EntitySplit, EntityTimeSplit,
-        CustomIndexSplit, NoSplit, CrossValidationSplit,
-    )
-finally:
-    if os.path.exists(bak):
-        os.rename(bak, init_py)
+# Also support running this file directly from a source checkout.
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
 import numpy as np
 import pandas as pd
 
-# ── Shared test data ────────────────────────────────────────────────
-dates = pd.date_range("2020-01-01", periods=30, freq="ME")
-df_single = pd.DataFrame({
-    "time": dates,
-    "dengue": np.random.randint(0, 200, 30),
-    "temp": np.random.randn(30),
-})
+from EpiAI.dataset.container import SplitResult, TimeSeriesData
+from EpiAI.dataset.splits import (
+    CrossValidationSplit,
+    CustomIndexSplit,
+    EntitySplit,
+    EntityTimeSplit,
+    NoSplit,
+    TimeSplit,
+)
 
-df_multi = pd.DataFrame({
-    "time": list(dates) * 2,
-    "city": ["北京"] * 30 + ["上海"] * 30,
-    "dengue": np.random.randint(0, 200, 60),
-    "temp": np.random.randn(60),
-})
+# ── Shared test data ────────────────────────────────────────────────
+assert callable(SplitResult)
+
+dates = pd.date_range("2020-01-01", periods=30, freq="ME")
+df_single = pd.DataFrame(
+    {
+        "time": dates,
+        "dengue": np.random.randint(0, 200, 30),
+        "temp": np.random.randn(30),
+    }
+)
+
+df_multi = pd.DataFrame(
+    {
+        "time": list(dates) * 2,
+        "city": ["北京"] * 30 + ["上海"] * 30,
+        "dengue": np.random.randint(0, 200, 60),
+        "temp": np.random.randn(60),
+    }
+)
 
 data_single = TimeSeriesData(
-    df=df_single, time_col="time",
-    target_cols=["dengue"], feature_cols=["temp"],
+    df=df_single,
+    time_col="time",
+    target_cols=["dengue"],
+    feature_cols=["temp"],
 )
 
 data_multi = TimeSeriesData(
-    df=df_multi, time_col="time",
-    target_cols=["dengue"], feature_cols=["temp"],
+    df=df_multi,
+    time_col="time",
+    target_cols=["dengue"],
+    feature_cols=["temp"],
     entity_col="city",
 )
 
@@ -69,9 +76,9 @@ print(f"✓ TimeSplit(ratio): train={result.n_train} val={result.n_val} test={re
 # ═════════════════════════════════════════════════════════════════════
 # Test 3: EntitySplit
 # ═════════════════════════════════════════════════════════════════════
-result = EntitySplit(
-    train_entities=["北京"], val_entities=["上海"], test_entities=[]
-).split(data_multi)
+result = EntitySplit(train_entities=["北京"], val_entities=["上海"], test_entities=[]).split(
+    data_multi
+)
 assert result.n_train == 30
 assert result.n_val == 30
 assert result.n_test == 0
@@ -80,10 +87,12 @@ print(f"✓ EntitySplit: train={result.n_train} val={result.n_val}")
 # ═════════════════════════════════════════════════════════════════════
 # Test 4: EntityTimeSplit — each city has its own time window
 # ═════════════════════════════════════════════════════════════════════
-result = EntityTimeSplit({
-    "北京": ("2020-07-01", "2020-10-01"),
-    "上海": ("2020-07-01", "2020-10-01"),
-}).split(data_multi)
+result = EntityTimeSplit(
+    {
+        "北京": ("2020-07-01", "2020-10-01"),
+        "上海": ("2020-07-01", "2020-10-01"),
+    }
+).split(data_multi)
 assert result.n_train > 0
 assert result.n_val > 0
 assert result.n_test > 0
@@ -107,7 +116,7 @@ print(f"✓ CustomIndexSplit: train={result.n_train} val={result.n_val} test={re
 # ═════════════════════════════════════════════════════════════════════
 try:
     CustomIndexSplit(train_idx=[0, 1, 999], val_idx=[], test_idx=[]).split(data_single)
-    assert False, "Should have raised"
+    raise AssertionError("Should have raised")
 except ValueError:
     print("✓ CustomIndexSplit out-of-range: caught correctly")
 
@@ -142,7 +151,7 @@ print(f"✓ CrossValidationSplit folds: {fold_count} folds")
 # ═════════════════════════════════════════════════════════════════════
 try:
     EntitySplit(train_entities=["X"], val_entities=["Y"], test_entities=[]).split(data_single)
-    assert False, "Should have raised"
+    raise AssertionError("Should have raised")
 except ValueError:
     print("✓ EntitySplit without entity_col: caught correctly")
 
@@ -150,10 +159,12 @@ except ValueError:
 # Test 10: TimeSplit — train_idx should be strictly before val_idx
 # ═════════════════════════════════════════════════════════════════════
 result = TimeSplit(train_end="2020-06-01", val_end="2020-10-01").split(data_single)
-assert max(result.train_idx) < min(result.val_idx), \
-    f"train max {max(result.train_idx)} >= val min {min(result.val_idx)}"
-assert max(result.val_idx) < min(result.test_idx), \
-    f"val max {max(result.val_idx)} >= test min {min(result.test_idx)}"
+assert max(result.train_idx) < min(
+    result.val_idx
+), f"train max {max(result.train_idx)} >= val min {min(result.val_idx)}"
+assert max(result.val_idx) < min(
+    result.test_idx
+), f"val max {max(result.val_idx)} >= test min {min(result.test_idx)}"
 print("✓ TimeSplit temporal ordering: correct")
 
 # ═════════════════════════════════════════════════════════════════════

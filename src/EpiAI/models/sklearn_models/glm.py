@@ -7,9 +7,9 @@ from __future__ import annotations
 import numpy as np
 from sklearn.linear_model import LinearRegression
 
-
 from EpiAI.models.base import SklearnMixin
 from EpiAI.models.registry import register
+
 
 @register("LinearReg")
 class LinearRegForecaster(SklearnMixin):
@@ -53,7 +53,7 @@ class LinearRegForecaster(SklearnMixin):
         self.flatten_feature_names = self._build_flatten_feature_names()
 
         if lr_params is None:
-            lr_params = dict(fit_intercept=True, n_jobs=-1)
+            lr_params = {"fit_intercept": True, "n_jobs": -1}
 
         self.model = LinearRegression(**lr_params)
 
@@ -69,19 +69,13 @@ class LinearRegForecaster(SklearnMixin):
         x = np.asarray(x, dtype=np.float32)
 
         if x.ndim != 3:
-            raise ValueError(
-                f"`x` must have shape (N, lookback, input_dim), got {x.shape}."
-            )
+            raise ValueError(f"`x` must have shape (N, lookback, input_dim), got {x.shape}.")
 
         if x.shape[1] != self.lookback:
-            raise ValueError(
-                f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}."
-            )
+            raise ValueError(f"lookback mismatch: expected {self.lookback}, got {x.shape[1]}.")
 
         if x.shape[2] != self.input_dim:
-            raise ValueError(
-                f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}."
-            )
+            raise ValueError(f"input_dim mismatch: expected {self.input_dim}, got {x.shape[2]}.")
 
         return x.reshape(x.shape[0], -1)
 
@@ -97,14 +91,10 @@ class LinearRegForecaster(SklearnMixin):
             )
 
         if y.shape[1] != self.horizon:
-            raise ValueError(
-                f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}."
-            )
+            raise ValueError(f"horizon mismatch: expected {self.horizon}, got {y.shape[1]}.")
 
         if y.shape[2] != self.target_dim:
-            raise ValueError(
-                f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}."
-            )
+            raise ValueError(f"target_dim mismatch: expected {self.target_dim}, got {y.shape[2]}.")
 
         return y
 
@@ -127,20 +117,20 @@ class LinearRegForecaster(SklearnMixin):
 
         注：LinearRegression 不支持 eval_set，val_x/val_y 仅保留接口一致性。
         """
-        X = self._flatten_x(x)
+        features = self._flatten_x(x)
         y = self._prepare_y(y)
         # LinearRegression 原生支持 2D y，不需要手动 flatten
         y_2d = y.reshape(y.shape[0], -1)
 
-        self.model.fit(X, y_2d)
+        self.model.fit(features, y_2d)
 
     def predict(self, x):
         """
         返回：
         - preds: (N, horizon, target_dim)
         """
-        X = self._flatten_x(x)
-        preds = self.model.predict(X)
+        features = self._flatten_x(x)
+        preds = self.model.predict(features)
         preds = np.asarray(preds, dtype=np.float32)
 
         if preds.ndim == 1:
