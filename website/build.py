@@ -24,12 +24,6 @@ COURSE = ROOT / "tutorial" / "course"
 REPO = "https://github.com/1511878618/EpiAI"
 ICON = '<svg aria-hidden="true"><use href="#arrow"/></svg>'
 DOWN = ICON.replace("#arrow", "#down")
-SECTIONS = [
-    ("基础篇", "配置运行环境，完成单城市预测，再扩展到多地区联合训练。", 9),
-    ("数据篇", "把病例、气象、人口和迁徙资料整理成地区月表。", 6),
-    ("高级篇", "分别调用传统统计、机器学习、深度学习和时间序列基础模型。", 6),
-    ("实战篇", "从自建数据集出发，完成训练、评估、绘图和报告。", 7),
-]
 
 
 def chart(lead: int) -> str:
@@ -81,28 +75,49 @@ def chart(lead: int) -> str:
 
 
 def lesson_list(chapters, offline):
+    """Use the same titles, order and descriptions on the home and guide pages."""
+    books = [chapter for chapter in chapters if chapter.number]
+    guide = BeautifulSoup(offline, "html.parser").select_one("#guide")
+    rows = guide.select("table a[href^='#lesson']")
+    numbers = [entry["href"][1:] for entry in rows]
+    if numbers != [chapter.key for chapter in books]:
+        raise ValueError("README 课程链接的数量或顺序与 Notebook 不一致")
     labels = {}
-    for a in BeautifulSoup(offline, "html.parser").select("#guide table a[href^='#lesson']"):
-        row = a.find_parent("tr").find_all("td")
-        if len(row) > 1:
-            labels[a["href"][1:]] = row[1].get_text(" ", strip=True)
-    filters, lessons = [], []
-    books = [c for c in chapters if c.number]
-    assert len(books) == sum(n for _, _, n in SECTIONS) == 28
-    for group, (name, desc, count) in enumerate(SECTIONS):
+    for entry, chapter in zip(rows, books, strict=True):
+        title = " ".join(entry.get_text().split())
+        if title != f"{chapter.number} {chapter.title}":
+            raise ValueError(f"{chapter.number} 的 README 标题与 Notebook 不一致")
+        cells = entry.find_parent("tr").find_all("td")
+        if len(cells) != 3 or not cells[1].get_text().strip():
+            raise ValueError(f"{chapter.number} 缺少课程简介或示例结果")
+        labels[chapter.key] = cells[1].get_text().strip()
+
+    filters = [
+        f'<button data-group="all" aria-pressed="true">全部课程<span>{len(books)}</span></button>'
+    ]
+    lessons = []
+    for start, (name, description, count) in reader.TOPICS.items():
+        section = books[:count]
+        del books[:count]
+        if len(section) != count or section[0].number != start:
+            raise ValueError(f"{name} 的课号或数量不正确")
         filters.append(
-            f'<button data-summary="{name} · {desc}" aria-pressed="{str(group==0).lower()}">'
-            f"{name}<span>{count} 课</span></button>"
+            f'<button data-group="{start}" aria-pressed="false">{name}<span>{count}</span></button>'
         )
-        for _ in range(count):
-            c = books.pop(0)
-            tags = " ".join(label for _, _, label in c.sections)
-            hint = labels[c.key]
+        lessons.append(
+            f'<section class="topic" data-group="{start}">'
+            f"<h3>{name}<small>{start}–{section[-1].number}</small></h3>"
+            f"<p>{description}</p>"
+        )
+        for c in section:
             lessons.append(
-                f'<a href="learn.html#{c.key}" data-group="{group}" '
-                f'data-tags="{escape(name+" "+tags)}"><b>{c.number}</b>'
-                f"<span><strong>{escape(c.title)}</strong><small>{escape(hint)}</small></span>{ICON}</a>"
+                f'<a href="learn.html#{c.key}" data-number="{c.number}" '
+                f'data-tags="{escape(c.keywords())}"><b>{c.number}</b>'
+                f"<span><strong>{escape(c.title)}</strong><small>{escape(labels[c.key])}</small></span>{ICON}</a>"
             )
+        lessons.append("</section>")
+    if books:
+        raise ValueError("部分课程未归入主题")
     return "".join(filters), "".join(lessons)
 
 

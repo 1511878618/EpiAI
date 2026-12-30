@@ -10,6 +10,12 @@
 
 向 `main` 推送课程目录、网站源码或发布工作流的改动后，GitHub Actions 自动检查并部署网站。构建失败时不会替换上次成功的页面。可以在 [发布记录](https://github.com/1511878618/EpiAI/actions/workflows/tutorial-pages.yml) 核对状态。[version.json](https://1511878618.github.io/EpiAI/version.json) 和首页底部显示最近一次成功发布所用的提交。单独改动软件包源码不会更换教程依赖。
 
+## 维护课程目录
+
+每课的 Notebook 以“课号　标题”为一级标题，首段说明预测任务或数据处理方法。紧接首段的列表依次标明**运行内核**、**输入数据**和**预期结果**。标题或简介调整时，保留课号和文件路径，避免已有链接失效。
+
+课程 README 中各主题的表格按阅读顺序排列，三列分别为课程链接、学习内容和示例结果。首页使用第二列作为简介。修改标题时同步修改第一列的链接文字。构建程序会检查课号、顺序、标题和运行说明。主题名称和模型检索词在 `reader.py` 中集中维护。
+
 ## 发布后核对
 
 在 [GitHub Actions](https://github.com/1511878618/EpiAI/actions) 中打开对应提交。`CI` 检查全仓库的 Ruff 规则、源码和测试的 Black 格式、教程构建及三个 Python 版本的单元测试。运行摘要展示每个版本的行覆盖率，Artifacts 区域保留报告 14 天。只有仓库配置了 `CODECOV_TOKEN`，CI 才会将报告同步到 Codecov。`EpiAI tutorial site` 负责构建和发布网站。

@@ -2,30 +2,45 @@
 const $ = q => document.querySelector(q);
 const $$ = q => Array.from(document.querySelectorAll(q));
 const groups = $$("#filters button");
-const entries = $$("#lessons a");
+const topics = $$("#lessons .topic").map(section => ({
+  section,
+  entries: Array.from(section.querySelectorAll("a"), link => ({
+    link,
+    keywords: [link.textContent, link.dataset.tags].join(" ").toLowerCase()
+  }))
+}));
 const query = $("#query");
 
 function showGroup(active) {
   const terms = query.value.trim().toLowerCase().split(/\s+/);
   const search = !!terms[0];
-  groups.forEach((b,i) => b.setAttribute("aria-pressed", String(!search && active === i)));
+  groups.forEach(b => b.setAttribute("aria-pressed", String(!search && active === b.dataset.group)));
   let count = 0;
-  entries.forEach(a => {
-    const haystack = (a.textContent + " " + a.dataset.tags).toLowerCase();
-    a.hidden = search ? !terms.every(t => haystack.includes(t)) : Number(a.dataset.group) !== active;
-    if (!a.hidden) count++;
-  });
+  for (const {section, entries} of topics) {
+    let matches = 0;
+    const inGroup = active === "all" || section.dataset.group === active;
+    for (const {link, keywords} of entries) {
+      const show = search ? terms.every(term => /^[dp]?[0-9]{2}$/.test(term)
+        ? link.dataset.number.toLowerCase() === term
+        : ["ml", "dl", "ts", "rf"].includes(term) ? keywords.split(/[^a-z0-9]+/).includes(term)
+        : keywords.includes(term)) : inGroup;
+      link.hidden = !show;
+      if (show) matches++;
+    }
+    section.hidden = matches === 0;
+    count += matches;
+  }
   $("#empty").hidden = count > 0;
-  $("#summary").textContent = search ? "全部篇章中找到 " + count + " 课" : groups[active].dataset.summary;
+  $("#summary").textContent = search ? "共找到 " + count + " 课" : "";
   history.replaceState({group: active, query: query.value}, "");
 }
-let active = history.state?.group || 0;
+let active = groups.some(b => b.dataset.group === history.state?.group) ? history.state.group : "all";
 query.value = history.state?.query || "";
-groups.forEach((button,i) => button.addEventListener("click", () => {
-  active = i;
+groups.forEach(button => button.addEventListener("click", () => {
+  active = button.dataset.group;
   query.value = "";
-  showGroup(i);
-  document.querySelector("#courses").scrollIntoView({block:"start"});
+  showGroup(active);
+  $("#courses").scrollIntoView({block:"start"});
 }));
 query.addEventListener("input", () => showGroup(active));
 document.addEventListener("keydown", event => {

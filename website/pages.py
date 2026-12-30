@@ -47,6 +47,9 @@ _LEARN_CSS = """
   .ep-downloads a{color:var(--teal);text-decoration:none}
   .ep-downloads a:hover{text-decoration:underline}
   #guide td a{font-weight:550}
+  #guide table:has(a[href^="#lesson"]) td:first-child{min-width:12em;width:28%}
+  #guide table:has(a[href^="#lesson"]) td:last-child{width:23%}
+  .lesson-setup{background:#f6f9fa}
 }
 .chapter-search{display:none}
 @media(min-width:951px){
@@ -186,7 +189,7 @@ def _learn(html: str) -> str:
     html = html.replace(
         '<div class="entries">',
         """<div class="chapter-search">
-      <input type="search" id="find-chapter" placeholder="搜索课号或标题" aria-label="搜索课号或标题">
+      <input type="search" id="find-chapter" placeholder="搜索课号、标题或模型" aria-label="搜索课号、标题或模型">
       <kbd>/</kbd></div><p id="no-chapter" hidden>没有匹配的课程</p>
       <div class="entries">""",
         1,
@@ -208,9 +211,9 @@ def _learn(html: str) -> str:
     def link(match: re.Match) -> str:
         name, lesson = match.groups()
         return (
-            f'<div class="filename"><code>{name}</code><span class="ep-downloads">'
+            f'<div class="filename"><span class="ep-downloads" title="{name}">'
             f'<a href="notebooks/{lesson}.ipynb" download="{name}">下载本课 Notebook</a>'
-            '<a href="./#downloads">下载含数据的完整教程</a></span></div>'
+            '<a href="./#downloads">下载完整教程与数据</a></span></div>'
         )
 
     pattern = r'<div class="filename"><code>(([DP]?\d{2})-[^<"]+\.ipynb)</code></div>'

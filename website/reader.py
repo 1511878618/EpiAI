@@ -26,6 +26,39 @@ TITLE = "EpiAI 官方实战教程"
 SUBTITLE = "以虫媒传染病预测为例"
 HTML = "EpiAI-教程.html"
 APP = "08_serve.py"
+TOPICS = {
+    "00": (
+        "预测入门与模型部署",
+        "使用 EpiAI 训练和评估预测模型，保存训练结果，并通过本地 API 提供预测服务。",
+        9,
+    ),
+    "D01": (
+        "多源时空数据构建",
+        "将病例、气象和社会经济数据整理为地区月表，构建可直接用于训练与回测的数据集。",
+        6,
+    ),
+    "09": (
+        "模型选型与单城市回测",
+        "根据输入变量和预测目标选择模型，在同一城市、同一测试期比较四类模型。",
+        6,
+    ),
+    "P01": (
+        "多地区预测与评估",
+        "使用自建数据集或合成示例，在多个地区回测模型，比较预测误差并生成报告。",
+        7,
+    ),
+}
+# Users look up both the model family and individual implementations.
+MODEL_TERMS = {
+    "10": "统计 TS Serfling ETS ARIMA StatsForecast",
+    "11": "机器学习 ML 线性回归 SVR 随机森林 RF XGBoost LightGBM",
+    "12": "深度学习 DL LSTM TCN DLinear PyTorch",
+    "13": "时间序列基础模型 TSFM Chronos Moirai",
+    "P02": "统计 TS Serfling ETS ARIMA StatsForecast",
+    "P03": "机器学习 ML 随机森林 RF XGBoost LightGBM",
+    "P04": "深度学习 DL LSTM TCN DLinear PyTorch",
+    "P05": "时间序列基础模型 TSFM Chronos Moirai",
+}
 CODE = HtmlFormatter(nowrap=True)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 LANG = {
@@ -132,6 +165,7 @@ class Chapter:
     file: str
     title: str
     number: str = ""
+    topic: str = ""
     body: str = ""
     sections: list = field(default_factory=list)
     links: dict = field(default_factory=dict)
@@ -187,6 +221,22 @@ class Chapter:
 
     def prepare(self):
         soup = BeautifulSoup(self.body, "html.parser")
+        if self.number:
+            overview = soup.select_one("p + ul")
+            labels = (
+                [item.get_text(strip=True) for item in overview.select("li > strong:first-child")]
+                if overview
+                else []
+            )
+            if labels != ["运行内核", "输入数据", "预期结果"]:
+                raise ValueError(f"{self.number} 缺少完整的运行说明")
+            overview["class"] = "lesson-setup"
+            overview.find_previous_sibling("p")["class"] = "lesson-intro"
+            # Whitespace after a label is useful in Markdown, but indents a CSS column.
+            for label in overview.select("li > strong:first-child"):
+                text = label.next_sibling
+                if isinstance(text, str):
+                    text.replace_with(text.lstrip())
         for i, h in enumerate(soup.select("h1,h2,h3,h4,h5,h6"), start=1):
             if h.name == "h1":
                 h.name = "h2"
@@ -236,6 +286,10 @@ class Chapter:
             a["href"] = "#" + (anchor or target.key)
         self.body = str(soup)
 
+    def keywords(self):
+        headings = " ".join(label for _, _, label in self.sections)
+        return f"{self.topic} {MODEL_TERMS.get(self.number, '')} {headings}"
+
     def section_links(self):
         return "".join(
             f'<a class="sub-{kind}" href="#{ref}">{escape(label)}</a>'
@@ -245,7 +299,7 @@ class Chapter:
     def render(self, previous_chapter, next_chapter):
         meta = ""
         if self.number:
-            intro = f"第 {self.number} 课"
+            intro = f"{self.topic}　/　第 {self.number} 课"
             meta = f'<div class="filename"><code>{escape(self.file)}</code></div>'
         else:
             intro = "学习指南" if self.key == "guide" else "附录"
@@ -289,11 +343,16 @@ def read_chapters(root):
         + [f"{i:02d}" for i in range(9, 15)]
     )
     order += [f"P{i:02d}" for i in range(1, 8)]
+    topic = ""
     for number in order:
         files = list(root.glob(f"{number}-*.ipynb"))
         if len(files) != 1:
             raise ValueError(f"第 {number} 课文件数量为 {len(files)}")
-        chapters.append(Chapter.from_book(files[0], number))
+        if number in TOPICS:
+            topic = TOPICS[number][0]
+        chapter = Chapter.from_book(files[0], number)
+        chapter.topic = topic
+        chapters.append(chapter)
     src = (root / APP).read_text(encoding="utf-8-sig")
     chapters.append(
         Chapter(
@@ -389,10 +448,23 @@ article+article{margin-top:58px;padding-top:38px;border-top:1px solid var(--rule
 .eyebrow::before{content:"";width:22px;height:2px;background:currentColor}
 h1,h2,h3,h4{line-height:1.42;text-wrap:pretty;letter-spacing:-.01em}
 h1{font-size:clamp(26px, 2.3vw, 35px);margin:0 0 16px}
+h1,h2,h3,.entries a span,#outline a,.lesson-setup li{text-wrap:balance}
 h2{font-size:clamp(20px,1.7vw,25px);margin:40px 0 15px}
 h3{font-size:19px;margin:28px 0 12px}
 h4{font-size:17px}
-.filename{font-size:14px;margin:-6px 0 22px}
+.filename{font-size:14px;margin:-5px 0 18px}
+article .lesson-intro{font-size:16px;line-height:1.9;margin-bottom:18px}
+article ul.lesson-setup{list-style:none;display:grid;grid-template-columns:.92fr 1.1fr 1.15fr;gap:0;
+  margin:0 0 24px;padding:15px 0;background:var(--faint);border-block:1px solid var(--rule)}
+article .lesson-setup li{margin:0;padding:0 15px;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+article .lesson-setup li+li{border-left:1px solid var(--rule)}
+article .lesson-setup strong{display:block;margin:0 0 3px;color:var(--teal);font-weight:650;font-size:13px}
+@media(max-width:710px){
+  article ul.lesson-setup{display:block;padding:5px 14px}
+  article .lesson-setup li{padding:8px 0}
+  article .lesson-setup li+li{border-left:0;border-top:1px solid var(--rule)}
+}
+@media print{article ul.lesson-setup{break-inside:avoid}}
 .filename code{background:transparent!important;color:var(--muted)!important;padding:0!important}
 .anchor{color:var(--teal);text-decoration:none;margin-left:.5em;font-weight:400;opacity:0}
 :is(h2,h3,h4):hover .anchor,.anchor:focus-visible{opacity:1}
@@ -554,7 +626,12 @@ JS = """
     search.addEventListener('input', ()=>{
       const term=search.value.trim().toLowerCase();
       menu.forEach(link=>{
-        link.parentElement.hidden=!link.textContent.toLowerCase().includes(term);
+        const id=link.querySelector("b").textContent.toLowerCase();
+        const exact=/^[dp]?[0-9]{2}$/.test(term);
+        const keywords=(link.textContent+' '+link.dataset.tags).toLowerCase();
+        const matches= ["ml","dl","ts","rf"].includes(term)
+          ? keywords.split(/[^a-z0-9]+/).includes(term) : keywords.includes(term);
+        link.parentElement.hidden=exact ? id!==term : !matches;
       });
       labels.forEach(el=>el.hidden=!!term);
       if(term) document.querySelector('#contents .entries').scrollTop=0;
@@ -672,12 +749,12 @@ def compose(chapters):
             num, name = c.number, c.title
         else:
             num, name = ("序", "开始学习") if i == 0 else ("附", "预测接口源码")
-        if c.number in ("00", "D01", "09", "P01"):
-            section = {"00": "基础篇", "D01": "数据篇", "09": "高级篇", "P01": "实战篇"}[c.number]
+        if c.number in TOPICS:
+            section = TOPICS[c.number][0]
             contents.append(f'<div class="side-label" style="margin-top:1.15em">{section}</div>')
         group = ' class="sec"' if c.key == "service" else ""
         contents.append(
-            f'<div{group}><a href="#{c.key}" data-chapter="{c.key}"><b>{num}</b>'
+            f'<div{group}><a href="#{c.key}" data-chapter="{c.key}" data-tags="{escape(c.keywords())}"><b>{num}</b>'
             f"<span>{escape(name)}</span></a></div>"
         )
         outline.append('<div class="subnav" hidden>' + c.section_links() + "</div>")
@@ -718,7 +795,7 @@ def compose(chapters):
   <div>
     <div class="cover-title">{TITLE}</div>
     <div class="subtitle">{SUBTITLE}</div>
-    <p>28 课 · 从首个城市预测出发，用自己的多源时空数据比较四类模型，按地区核对误差，生成可分享的回测报告。</p>
+    <p>使用上海市登革热月报训练和评估预测模型，构建多地区时空面板，比较四类模型并生成回测报告。</p>
     <div class="cta"><a href="#{install}">配置 Conda</a><a href="#lesson00">基础入门 →</a><a href="#lessonD01">数据构建 →</a><a href="#lesson09">高级模型 →</a><a href="#lessonP01">自有数据实战 →</a><a href="#{plots}">科研绘图 →</a></div>
   </div>
   <div class="window" role="img" aria-label="示例输入连续十二个月的历史观测，输出随后三个月的预测">

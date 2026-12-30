@@ -19,13 +19,13 @@
 <div class="docs">
 <aside class="side" aria-label="教程导航">
 <div class="rail">
-<h2>入门指南</h2>
+<h2>快速入门</h2>
 <a href="learn.html#guide">使用说明</a>
 <a href="learn.html#guide-s1">配置 Conda 环境</a>
 <a href="#downloads">安装包与示例数据</a>
 </div>
-<div class="group-head">课程目录</div>
-<div id="filters" role="group" aria-label="选择篇章">@@FILTERS@@</div>
+<div class="group-head">按主题浏览</div>
+<div id="filters" role="group" aria-label="选择课程主题">@@FILTERS@@</div>
 <div class="rail">
 <h2>参考资料</h2>
 <a href="gallery.html">科研绘图图册</a>
@@ -39,12 +39,12 @@
 <div class="start">
 <div class="kicker">EpiAI 官方实战教程 <span>v@@V@@</span></div>
 <h1>虫媒传染病预测</h1>
-<p>从上海市登革热月报出发，学习如何整理多源时空数据、训练模型、评估预测误差，并用自己的数据生成多地区回测报告。</p>
+<p>以上海市登革热月报为例，学习如何训练预测模型并评估误差。使用自建多地区数据集，比较四类模型并生成回测报告。</p>
 <div class="buttons">
-<a class="primary" href="learn.html#lesson00">开始第 00 课 <svg><use href="#arrow"/></svg></a>
+<a class="primary" href="learn.html#lesson00">第 00 课 · 快速入门 <svg><use href="#arrow"/></svg></a>
 <a href="@@ZIP@@" download><svg><use href="#down"/></svg>下载完整教程</a>
 </div>
-<div class="note">可直接在线阅读。运行示例需使用 Conda 和 JupyterLab。</div>
+<div class="note">在线阅读无需安装。运行示例需使用 Conda 和 JupyterLab。</div>
 </div>
 <figure class="demo">
 <div class="chart-title"><h2>上海市登革热月报</h2><a href="learn.html#lesson13">第 13 课 <svg><use href="#arrow"/></svg></a></div>
@@ -59,14 +59,14 @@
 <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索课号、标题或关键词" aria-label="搜索全部课程" autocomplete="off"><kbd>/</kbd></label></div>
 <div id="summary" aria-live="polite"></div>
 <div id="lessons">@@LESSONS@@</div>
-<p id="empty" hidden>没有匹配的课程。可尝试搜索“气象”“模型”或“P01”。</p>
+<p id="empty" hidden>未找到匹配的课程。请尝试其他课号或关键词。</p>
 </section>
 
 <section class="gallery">
 <div class="section-head"><h2>科研绘图图册</h2>
 <a class="next" href="gallery.html">全部 12 类图 <svg><use href="#arrow"/></svg></a></div>
 <div class="plates">@@PLATES@@</div>
-<p>查看<a href="report.html">多地区回测报告</a>，了解如何用 5 组图和 30 种方案的评分表展示回测结果。报告采用三个地区的合成教学数据。</p>
+<p><a href="report.html">多地区回测报告</a>使用三个地区的合成示例，展示 30 组模型配置的评分和 5 组回测图表。</p>
 </section>
 
 <section id="downloads">
