@@ -47,11 +47,13 @@ def chart(lead: int) -> str:
         y = 182 - tick * 6.8
         svg.append(
             f'<path d="M32 {y}H499" stroke="#dce6ea"/>'
-            f'<text text-anchor="end" x="23" y="{y+4}">{tick}</text>'
+            f'<text text-anchor="end" x="23" y="{y + 4}">{tick}</text>'
         )
     for i in (0, 11, 22, 33):
         x, date = points[i][:2]
-        svg.append(f'<text text-anchor="middle" x="{x-5 if i==33 else x}" y="207">{date}</text>')
+        svg.append(
+            f'<text text-anchor="middle" x="{x - 5 if i == 33 else x}" y="207">{date}</text>'
+        )
     for col, color in [(2, "#21709E"), (3, "#E4791F")]:
         coords = [(p[0], round(182 - p[col] * 6.8, 2)) for p in points]
         path = "M" + " ".join(f"{x},{y}" for x, y in coords)
@@ -67,7 +69,7 @@ def chart(lead: int) -> str:
                 svg.append(f'<circle cx="{x}" cy="{y}" r="2.9" fill="{color}"/>')
             else:
                 svg.append(
-                    f'<rect x="{x-2.1:.2f}" y="{y-2.1:.2f}" width="4.2" height="4.2" '
+                    f'<rect x="{x - 2.1:.2f}" y="{y - 2.1:.2f}" width="4.2" height="4.2" '
                     f'fill="white" stroke="{color}" stroke-width="1.6"/>'
                 )
     svg.append('<path class="pointer" d="M0 12V185" visibility="hidden" stroke="#345766"/></svg>')
@@ -77,8 +79,8 @@ def chart(lead: int) -> str:
 def lesson_list(chapters, offline):
     """Use the same titles, order and descriptions on the home and guide pages."""
     books = [chapter for chapter in chapters if chapter.number]
-    guide = BeautifulSoup(offline, "html.parser").select_one("#guide")
-    rows = guide.select("table a[href^='#lesson']")
+    guide = BeautifulSoup(offline, "html.parser").select_one("#syllabus")
+    rows = guide.select("tbody tr:has(td:nth-child(3)) > td:first-child > a[href^='#lesson']")
     numbers = [entry["href"][1:] for entry in rows]
     if numbers != [chapter.key for chapter in books]:
         raise ValueError("README 课程链接的数量或顺序与 Notebook 不一致")
@@ -104,9 +106,10 @@ def lesson_list(chapters, offline):
         filters.append(
             f'<button data-group="{start}" aria-pressed="false">{name}<span>{count}</span></button>'
         )
+        span = f"{start}–{section[-1].number}" if count > 1 else start
         lessons.append(
             f'<section class="topic" data-group="{start}">'
-            f"<h3>{name}<small>{start}–{section[-1].number}</small></h3>"
+            f"<h3>{name}<small>{span}</small></h3>"
             f"<p>{description}</p>"
         )
         for c in section:
@@ -166,7 +169,7 @@ def files_and_zip(out, version, wheel, offline):
         data = (dest / file).read_bytes()
         hashes.append(f"{hashlib.sha256(data).hexdigest()}  {file}\n")
         ls.append(
-            f'<a href="downloads/{file}" download>{label}<small>{len(data)/1e6:.2f} MB</small>{DOWN}</a>'
+            f'<a href="downloads/{file}" download>{label}<small>{len(data) / 1e6:.2f} MB</small>{DOWN}</a>'
         )
     (dest / "SHA256SUMS.txt").write_text("".join(hashes), encoding="ascii", newline="\n")
     ls.append(
@@ -182,6 +185,17 @@ def check(out):
         anchors = [el["id"] for el in soup.select("[id]")]
         assert len(set(anchors)) == len(anchors), page
         ids[page] = set(anchors)
+        if page.name == "learn.html":
+            assert len(soup.select(".lesson-setup li:first-child a[href^='#guide-s']")) == 28
+            assert len(soup.select(".ep-downloads a[download][href$='.zip']")) == 28
+            assert soup.select_one('#data a[href="#raw"]')
+            assert soup.select_one('#practice a[href="#boundaries"]')
+            assert soup.select_one('#lessonD06 a[href="#lessonP01"]')
+            assert soup.select_one('#lesson09 a[href="gallery.html#chart-06"]')
+            assert soup.select_one('#ep-models tbody tr[data-model="rf"]')
+            assert not re.search(r"\]\([^\n<]+\.ipynb\)", soup.get_text())
+        if page.name == "gallery.html":
+            assert len(soup.select('small:has(a[href^="learn.html#lesson"])')) == 12
         for el in soup.select("a[href],link[href],img[src],script[src],use[href]"):
             url = urlsplit(el.get("src") or el.get("href"))
             if url.scheme in {"data", "https", "http", "mailto"}:
@@ -215,8 +229,8 @@ def build(out, rev):
     for c in chapters:
         if c.number:
             shutil.copyfile(COURSE / c.file, out / "notebooks" / (c.number + ".ipynb"))
-    render_pages(COURSE, out, offline)
     archive, files = files_and_zip(out, version, wheel, offline)
+    render_pages(COURSE, out, offline, archive, rev)
     filters, lessons = lesson_list(chapters, offline)
     gallery = BeautifulSoup((out / "gallery.html").read_text(encoding="utf8"), "html.parser")
     plates = []
@@ -229,7 +243,7 @@ def build(out, rev):
             f"<span>{title}{ICON}</span></a>"
         )
     buttons = "".join(
-        f'<button aria-pressed="{str(i==1).lower()}">提前 {i} 个月</button>' for i in range(1, 4)
+        f'<button aria-pressed="{str(i == 1).lower()}">提前 {i} 个月</button>' for i in range(1, 4)
     )
     home = (HERE / "index.html").read_text(encoding="utf8")
     fields = {
@@ -255,7 +269,8 @@ def build(out, rev):
     )
     styles = (HERE / "site.css").read_text(encoding="utf8") + nav_css()
     (out / "site.css").write_text(styles, encoding="utf8")
-    shutil.copyfile(HERE / "site.js", out / "site.js")
+    script = (HERE / "site.js").read_text(encoding="utf8")
+    (out / "site.js").write_text(reader.SEARCH + "\n" + script, encoding="utf8")
     check(out)
 
 

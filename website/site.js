@@ -4,26 +4,19 @@ const $$ = q => Array.from(document.querySelectorAll(q));
 const groups = $$("#filters button");
 const topics = $$("#lessons .topic").map(section => ({
   section,
-  entries: Array.from(section.querySelectorAll("a"), link => ({
-    link,
-    keywords: [link.textContent, link.dataset.tags].join(" ").toLowerCase()
-  }))
+  entries: Array.from(section.querySelectorAll("a"))
 }));
 const query = $("#query");
 
 function showGroup(active) {
-  const terms = query.value.trim().toLowerCase().split(/\s+/);
-  const search = !!terms[0];
+  const search = Boolean(query.value.trim());
   groups.forEach(b => b.setAttribute("aria-pressed", String(!search && active === b.dataset.group)));
   let count = 0;
   for (const {section, entries} of topics) {
     let matches = 0;
     const inGroup = active === "all" || section.dataset.group === active;
-    for (const {link, keywords} of entries) {
-      const show = search ? terms.every(term => /^[dp]?[0-9]{2}$/.test(term)
-        ? link.dataset.number.toLowerCase() === term
-        : ["ml", "dl", "ts", "rf"].includes(term) ? keywords.split(/[^a-z0-9]+/).includes(term)
-        : keywords.includes(term)) : inGroup;
+    for (const link of entries) {
+      const show = search ? matchesCourse(link, query.value) : inGroup;
       link.hidden = !show;
       if (show) matches++;
     }
@@ -42,6 +35,11 @@ groups.forEach(button => button.addEventListener("click", () => {
   showGroup(active);
   $("#courses").scrollIntoView({block:"start"});
 }));
+$$("#empty button").forEach(button => button.onclick = () => {
+  query.value = button.textContent;
+  showGroup(active);
+  query.focus();
+});
 query.addEventListener("input", () => showGroup(active));
 document.addEventListener("keydown", event => {
   if(event.key === "/" && event.target !== query && !event.ctrlKey && !event.altKey && !event.metaKey){

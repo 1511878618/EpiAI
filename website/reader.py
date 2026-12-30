@@ -15,8 +15,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import nbformat
+import routes
 from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
+from model_index import render_catalog
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
@@ -28,9 +30,19 @@ HTML = "EpiAI-教程.html"
 APP = "08_serve.py"
 TOPICS = {
     "00": (
-        "预测入门与模型部署",
-        "使用 EpiAI 训练和评估预测模型，保存训练结果，并通过本地 API 提供预测服务。",
-        9,
+        "快速入门",
+        "安装 EpiAI，使用随附的上海市登革热月报完成首次预测。",
+        1,
+    ),
+    "01": (
+        "单城市预测基础",
+        "校验月报、评估预测误差，并比较不同输入和模型。",
+        4,
+    ),
+    "05": (
+        "多地区训练与模型应用",
+        "联合训练多个地区的模型，更新观测，评估预警阈值或部署预测服务。",
+        4,
     ),
     "D01": (
         "多源时空数据构建",
@@ -38,12 +50,12 @@ TOPICS = {
         6,
     ),
     "09": (
-        "模型选型与单城市回测",
+        "模型专题与单城市回测",
         "根据输入变量和预测目标选择模型，在同一城市、同一测试期比较四类模型。",
         6,
     ),
     "P01": (
-        "多地区预测与评估",
+        "多地区预测与报告",
         "使用自建数据集或合成示例，在多个地区回测模型，比较预测误差并生成报告。",
         7,
     ),
@@ -92,7 +104,7 @@ def snippet(src, lang="python", index=None):
     badge = f'<span class="counter">第 {index} 个单元</span>' if index else ""
     kind = "cell notebook" if index else "cell"
     return (
-        f'<div class="{kind}"><div class="toolbar"><span>{escape(LANG.get(lang,lang))}</span>'
+        f'<div class="{kind}"><div class="toolbar"><span>{escape(LANG.get(lang, lang))}</span>'
         f'{badge}<button type="button" class="copy" aria-live="polite">复制代码</button></div>'
         f'<pre class="src" tabindex="0"><code>{html}</code></pre></div>'
     )
@@ -166,6 +178,7 @@ class Chapter:
     title: str
     number: str = ""
     topic: str = ""
+    summary: str = ""
     body: str = ""
     sections: list = field(default_factory=list)
     links: dict = field(default_factory=dict)
@@ -266,12 +279,18 @@ class Chapter:
                 a["target"], a["rel"] = "_blank", "noopener noreferrer"
                 continue
             fragment = unquote(url.fragment)
+            if not url.path and re.fullmatch(r"lesson[DP]?\d\d(?:-s\d+)?", fragment):
+                continue
             if url.path:
-                name = unquote(url.path).replace("\\", "/").split("/")[-1]
+                path = unquote(url.path).replace("\\", "/").removeprefix("./")
+                name = path.split("/")[-1]
+                if path == "examples/model_catalog.csv":
+                    a["href"] = "#models"
+                    continue
                 if name == HTML:
                     a["href"] = "#cover"
                     continue
-                target = mapping.get(name)
+                target = mapping.get(path)
                 if target is None:
                     # Non-course file references remain legible when only the HTML is copied.
                     reference = soup.new_tag("span", attrs={"data-course-file": name})
@@ -288,7 +307,18 @@ class Chapter:
 
     def keywords(self):
         headings = " ".join(label for _, _, label in self.sections)
-        return f"{self.topic} {MODEL_TERMS.get(self.number, '')} {headings}"
+        terms = routes.EXTRA.get(self.number, "")
+        return " ".join(
+            [
+                self.number,
+                self.title,
+                self.topic,
+                self.summary,
+                terms,
+                MODEL_TERMS.get(self.number, ""),
+                headings,
+            ]
+        )
 
     def section_links(self):
         return "".join(
@@ -302,7 +332,7 @@ class Chapter:
             intro = f"{self.topic}　/　第 {self.number} 课"
             meta = f'<div class="filename"><code>{escape(self.file)}</code></div>'
         else:
-            intro = "学习指南" if self.key == "guide" else "附录"
+            intro = "学习指南" if self.key != "service" else "附录"
         contents = ""
         if self.sections:
             contents = (
@@ -328,7 +358,8 @@ class Chapter:
             )
         return (
             f'<article id="{self.key}"><div class="eyebrow">{intro}</div>'
-            f"<h1>{escape(self.title)}</h1>{meta}{contents}{self.body}"
+            f"<h1>{escape(self.title)}</h1>{meta}{routes.steps(self.number)}{contents}{self.body}"
+            f"{routes.route_links(self.number or self.key)}"
             f'<nav class="pager" aria-label="相邻章节">{back}{onward}</nav></article>'
         )
 
@@ -352,6 +383,8 @@ def read_chapters(root):
             topic = TOPICS[number][0]
         chapter = Chapter.from_book(files[0], number)
         chapter.topic = topic
+        row = next(line for line in guide.splitlines() if line.startswith(f"| [{number}　"))
+        chapter.summary = row.split("|")[2].strip()
         chapters.append(chapter)
     src = (root / APP).read_text(encoding="utf-8-sig")
     chapters.append(
@@ -365,12 +398,27 @@ def read_chapters(root):
             + "</details>",
         )
     )
+    for key, file, title in [
+        ("raw", "data/raw/README.md", "原始数据说明"),
+        ("boundaries", "examples/geo_demo/README.md", "分区图与地图边界"),
+    ]:
+        doc = (root / file).read_text(encoding="utf-8-sig")
+        body = md.render(re.sub(r"^# [^\n]+", "", doc, count=1))
+        chapters.append(Chapter(key, file, title, body=body))
+    chapters.append(
+        Chapter("models", "examples/model_catalog.csv", "模型能力对照表", body=render_catalog(root))
+    )
     mapping = {c.file: c for c in chapters}
     for c in chapters:
         c.prepare()
     for c in chapters:
         c.wire_links(mapping)
-    return chapters
+        routes.enrich(c)
+    guides = routes.split_guide(chapters[0], Chapter)
+    start, catalog, *reference = guides
+    lessons = [c for c in chapters if c.number]
+    extra = [c for c in chapters[1:] if not c.number]
+    return [start, *lessons, catalog, extra[-1], *reference, *extra[:-1]]
 
 
 CSS = """
@@ -588,7 +636,11 @@ footer .shell{display:flex;align-items:center;justify-content:space-between}
 """
 
 
-JS = """
+SEARCH = Path(__file__).with_name("search.js").read_text(encoding="utf8")
+JS = (
+    SEARCH
+    + """
+
 (function(){
   const doc=document.documentElement;
   const menu=Array.from(document.querySelectorAll('#contents a[data-chapter]'));
@@ -607,6 +659,11 @@ JS = """
     if(!location.hash) selected=0;
     articles.forEach((el,i)=>{el.hidden=i!==selected});
     const active=articles[selected];
+    document.querySelectorAll('.ep-links a').forEach(link=>{
+      if(link.hash === (active.id==='models' ? '#models' : '#contents')){
+        link.setAttribute('aria-current','page');
+      }else link.removeAttribute('aria-current');
+    });
     document.title=active.querySelector('h1').textContent+' · EpiAI 官方实战教程';
     if(active.id==='service') document.querySelector('.service-code').open=true;
     const destination=article ? target : (location.hash==='#contents' ? target : active);
@@ -622,16 +679,16 @@ JS = """
   }
   if(single){
     const search=document.getElementById('find-chapter');
+    document.querySelectorAll('#no-chapter button').forEach(b=>b.onclick=()=>{
+      search.value=b.textContent;
+      search.dispatchEvent(new Event('input'));
+      search.focus();
+    });
     const labels=document.querySelectorAll('#contents .entries .side-label');
     search.addEventListener('input', ()=>{
       const term=search.value.trim().toLowerCase();
       menu.forEach(link=>{
-        const id=link.querySelector("b").textContent.toLowerCase();
-        const exact=/^[dp]?[0-9]{2}$/.test(term);
-        const keywords=(link.textContent+' '+link.dataset.tags).toLowerCase();
-        const matches= ["ml","dl","ts","rf"].includes(term)
-          ? keywords.split(/[^a-z0-9]+/).includes(term) : keywords.includes(term);
-        link.parentElement.hidden=exact ? id!==term : !matches;
+        link.parentElement.hidden=!matchesCourse(link,term);
       });
       labels.forEach(el=>el.hidden=!!term);
       if(term) document.querySelector('#contents .entries').scrollTop=0;
@@ -642,7 +699,7 @@ JS = """
       search.dispatchEvent(new Event('input'));
     }
     document.addEventListener('keydown', event=>{
-      if(event.key==='/' && event.target!==search && !event.ctrlKey && !event.altKey && !event.metaKey){
+      if(event.key==='/' && !event.target.closest('input,textarea,select') && !event.ctrlKey && !event.altKey && !event.metaKey){
         event.preventDefault();
         if(!search.getClientRects().length) location.hash='contents';
         requestAnimationFrame(()=>{search.focus();search.select()});
@@ -700,6 +757,19 @@ JS = """
   window.addEventListener('hashchange',()=>{
     if(location.hash==='#service') document.querySelector('.service-code').open=true;
   });
+  document.querySelectorAll('.src').forEach(pre=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='wrap-switch';
+    button.textContent='换行';
+    button.setAttribute('aria-pressed','false');
+    button.onclick=()=>{
+      const wrap=pre.classList.toggle('wrap-code');
+      button.setAttribute('aria-pressed',String(wrap));
+      button.textContent=wrap?'不换行':'换行';
+    };
+    pre.closest('.cell').querySelector('.copy').before(button);
+  });
   document.querySelectorAll('.copy').forEach(button=>{
     button.addEventListener('click',async()=>{
       const code=button.closest('.cell').querySelector('pre.src code');
@@ -730,11 +800,12 @@ JS = """
   refresh();
 })();
 """
+)
 
 
 def compose(chapters):
     guide = chapters[0]
-    plots = next(ref for _, ref, label in guide.sections if label.startswith("科研绘图"))
+    plots = "figures"
     install = next(
         (
             ref
@@ -748,19 +819,22 @@ def compose(chapters):
         if c.number:
             num, name = c.number, c.title
         else:
-            num, name = ("序", "开始学习") if i == 0 else ("附", "预测接口源码")
+            num, name = ("序" if i == 0 else "·"), c.title
+            if c.key == "syllabus":
+                contents.append('<div class="side-label">参考资料</div>')
         if c.number in TOPICS:
             section = TOPICS[c.number][0]
             contents.append(f'<div class="side-label" style="margin-top:1.15em">{section}</div>')
         group = ' class="sec"' if c.key == "service" else ""
         contents.append(
-            f'<div{group}><a href="#{c.key}" data-chapter="{c.key}" data-tags="{escape(c.keywords())}"><b>{num}</b>'
+            f'<div{group}><a href="#{c.key}" data-chapter="{c.key}" data-number="{c.number}" data-tags="{escape(c.keywords())}"><b>{num}</b>'
             f"<span>{escape(name)}</span></a></div>"
         )
         outline.append('<div class="subnav" hidden>' + c.section_links() + "</div>")
         body.append(
             c.render(
-                chapters[i - 1] if i else None, chapters[i + 1] if i + 1 < len(chapters) else None
+                chapters[i - 1] if i and c.number else None,
+                chapters[i + 1] if i + 1 < len(chapters) and chapters[i + 1].number else None,
             )
         )
     return f"""<!DOCTYPE html>
@@ -771,7 +845,7 @@ def compose(chapters):
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="在 Conda 环境中用 EpiAI 训练、评估并复用预测模型。随附示例、运行结果和图表。">
 <title>{TITLE} · {SUBTITLE}</title>
-<style>{CSS}</style>
+<style>{CSS}{Path(__file__).with_name("reader.css").read_text(encoding="utf8")}</style>
 </head>
 <body>
 <a class="skip" href="#guide">跳到正文</a>
@@ -800,7 +874,7 @@ def compose(chapters):
   </div>
   <div class="window" role="img" aria-label="示例输入连续十二个月的历史观测，输出随后三个月的预测">
     <div class="window-label"><strong>一次月度预测</strong><small>每格代表一个月</small></div>
-    <div class="months" aria-hidden="true">{'<span></span>'*15}</div>
+    <div class="months" aria-hidden="true">{"<span></span>" * 15}</div>
     <div class="window-foot"><span>历史 12 个月</span><span>预测 3 个月</span></div>
   </div>
 </div>
@@ -808,12 +882,12 @@ def compose(chapters):
 <div class="shell layout">
 <nav class="side" id="contents" aria-label="课程目录">
   <div class="side-label">课程目录</div>
-  <div class="entries">{''.join(contents)}</div>
+  <div class="entries">{"".join(contents)}</div>
 </nav>
-<main>{''.join(body)}</main>
+<main>{"".join(body)}</main>
 <aside class="side" id="outline" aria-label="当前章节目录">
   <div class="side-label" id="outline-title">本页目录</div>
-  {''.join(outline)}<a href="#cover" class="top-link">↑　回到页首</a>
+  {"".join(outline)}<a href="#cover" class="top-link">↑　回到页首</a>
 </aside>
 </div>
 <footer><div class="shell"><span>{TITLE}</span><a href="#cover">回到页首 ↑</a></div></footer>

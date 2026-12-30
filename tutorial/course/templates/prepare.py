@@ -77,13 +77,16 @@ def prepare(template, directory=None):
 
 
 def reproduce(template, folder=None, compare=True):
-    """运行清洗。替换为自有数据后用 compare=False 跳过示例值比对，仍执行所有质量检查。"""
-    directory = Path(folder) if folder else Path(__file__).parent / template
+    """校验模板。显式传入输入目录时，结果写入 custom，避免重跑示例时覆盖。"""
+    directory = Path(folder) if folder is not None else Path(__file__).parent / template
     result = prepare(template, directory)
     if compare:
         expected = pd.read_csv(directory/"expected.csv", dtype={"region_id":"string"})
         pd.testing.assert_frame_equal(result,expected,check_dtype=False,rtol=1e-8,atol=1e-9)
-    path = Path("outputs/D01") / (template + ".csv")
+    root = Path("outputs/D01")
+    if folder is not None:
+        root = root / "custom"
+    path = root / (template + ".csv")
     path.parent.mkdir(exist_ok=True,parents=True)
     result.to_csv(path, index=False, encoding="utf-8-sig")
     return result

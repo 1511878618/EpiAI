@@ -10,7 +10,9 @@ import base64
 import re
 import struct
 from hashlib import sha256
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 
 def nav_css() -> str:
@@ -46,12 +48,20 @@ _LEARN_CSS = """
   #outline .side-label{font-size:14px;letter-spacing:.02em}
   .ep-downloads a{color:var(--teal);text-decoration:none}
   .ep-downloads a:hover{text-decoration:underline}
-  #guide td a{font-weight:550}
-  #guide table:has(a[href^="#lesson"]) td:first-child{min-width:12em;width:28%}
-  #guide table:has(a[href^="#lesson"]) td:last-child{width:23%}
+  #syllabus td a{font-weight:550}
+  #syllabus table:has(a[href^="#lesson"]) td:first-child{min-width:12em;width:28%}
+  #syllabus table:has(a[href^="#lesson"]) td:last-child{width:23%}
   .lesson-setup{background:#f6f9fa}
 }
 .chapter-search{display:none}
+.filename small{display:block;color:var(--muted);font-size:13px;line-height:1.7;margin:8px 0 0;overflow-wrap:anywhere}
+.filename small code{font-size:inherit;white-space:normal}
+#no-chapter button{color:var(--teal);background:transparent;border:none;text-decoration:underline;cursor:pointer}
+@media(max-width:600px){
+  .js .ep-bar #print-page{display:none}
+  .ep-downloads{gap:7px 15px}
+  .filename small{font-size:12px}
+}
 @media(min-width:951px){
   .layout{grid-template-columns:228px minmax(0,1fr);padding-top:32px;
     column-gap:clamp(30px,3.5vw,56px)}
@@ -139,6 +149,7 @@ main section div{overflow-x:auto}
 def navigation(page: str, local: str = "") -> str:
     links = [
         ("learn", {"home": "#courses", "learn": "#contents"}.get(page, "./#courses"), "课程目录"),
+        ("models", "learn.html#models", "模型索引"),
         ("gallery", "#index" if page == "gallery" else "gallery.html", "科研图册"),
         ("report", "#report" if page == "report" else "report.html", "示例报告"),
     ]
@@ -156,7 +167,7 @@ def navigation(page: str, local: str = "") -> str:
         "report": '<a class="ep-tool" href="learn.html#lessonP07">学习 P07 →</a>',
     }[page]
     return f"""
-<header class="ep-bar{' mast' if reader else ''}">
+<header class="ep-bar{" mast" if reader else ""}">
   <div class="ep-row">
     <a class="ep-home" href="./" aria-label="EpiAI 教程首页">
       <svg class="ep-logo" viewBox="0 0 42 42" stroke-width="3.6" stroke-linecap="round" aria-hidden="true">
@@ -166,8 +177,8 @@ def navigation(page: str, local: str = "") -> str:
       </svg>EpiAI<span>官方实战教程</span>
     </a>
     <nav class="ep-links" aria-label="网站导航">
-      {''.join(items)}
-      <a href="{'#downloads' if page == 'home' else './#downloads'}">下载</a>
+      {"".join(items)}
+      <a href="{"#downloads" if page == "home" else "./#downloads"}">下载</a>
     </nav>
     <div class="ep-tools">
       {tool}
@@ -175,11 +186,11 @@ def navigation(page: str, local: str = "") -> str:
     </div>
   </div>
   {local}
-  {'<div class="progress" aria-hidden="true"></div>' if reader else ''}
+  {'<div class="progress" aria-hidden="true"></div>' if reader else ""}
 </header>"""
 
 
-def _learn(html: str) -> str:
+def _learn(html: str, archive: str, rev: str) -> str:
     start = html.index('<header class="mast">')
     end = html.index("</header>", start) + len("</header>")
     # One chapter at a time online, full-book reading in the offline edition.
@@ -190,7 +201,7 @@ def _learn(html: str) -> str:
         '<div class="entries">',
         """<div class="chapter-search">
       <input type="search" id="find-chapter" placeholder="搜索课号、标题或模型" aria-label="搜索课号、标题或模型">
-      <kbd>/</kbd></div><p id="no-chapter" hidden>没有匹配的课程</p>
+      <kbd>/</kbd></div><p id="no-chapter" hidden>未找到课程。试试 <button>自有数据</button> <button>模型</button></p>
       <div class="entries">""",
         1,
     )
@@ -207,13 +218,84 @@ def _learn(html: str) -> str:
         '<a href="report.html"><code>examples/practice_report.html</code></a>',
     )
 
+    charts = (
+        "predictions",
+        "forecast",
+        "comparison",
+        "ranking",
+        "horizon",
+        "feature_gain",
+        "learning_curve",
+        "scatter",
+        "residuals",
+        "peak_error",
+        "heatmap",
+        "map",
+    )
+    for i, chart in enumerate(charts, 1):
+        html = html.replace(
+            f"<code>plot_{chart}</code>",
+            f'<a href="gallery.html#chart-{i:02d}"><code>plot_{chart}</code></a>',
+        )
+    # Figures used in the lesson, including those with no inline function name.
+    for n, charts_used in {
+        "00": [2],
+        "03": [6],
+        "04": [2, 9],
+        "05": [5],
+        "10": [1, 5],
+        "11": [3, 6],
+        "12": [7],
+        "13": [5],
+        "14": [3, 6, 10, 11],
+        "D06": [1],
+        "P02": [1],
+        "P03": [8, 9],
+        "P04": [7],
+        "P05": [3],
+        "P06": [4, 5, 10],
+        "P07": [4, 6, 11, 12],
+    }.items():
+        start = html.index(f'<article id="lesson{n}">')
+        end = html.index('<nav class="pager"', start)
+        names = [
+            "预测与实测",
+            "未来预测",
+            "多方案对照",
+            "误差排名",
+            "分步误差",
+            "气象特征增益",
+            "学习曲线",
+            "实测与预测散点",
+            "残差时间序列",
+            "峰值偏差",
+            "地区与步长热图",
+            "地区分布",
+        ]
+        links = " · ".join(
+            f'<a href="gallery.html#chart-{i:02d}">{names[i - 1]}</a>' for i in charts_used
+        )
+        extra = '<a href="report.html">查看完整示例报告 →</a>　' if n == "P07" else ""
+        html = html[:end] + f'<p class="chart-links">{extra}相关图例　{links}</p>' + html[end:]
+    # Give readers who land on the installation section a direct archive link.
+    html = html.replace(
+        "解压<strong>完整教程</strong>",
+        f'<a href="{escape(archive)}" download>下载并解压完整教程</a>',
+        1,
+    )
+    html = html.replace('href="#lessonD01">D01</a> 第 5 节', 'href="#lessonD01-s5">D01 第 5 节</a>')
+
     # Retain the author-provided filename when saving an individual notebook.
     def link(match: re.Match) -> str:
         name, lesson = match.groups()
+        commit = "main" if rev == "local" else rev
+        source = "https://github.com/1511878618/EpiAI/blob/" + commit + "/tutorial/course/"
         return (
-            f'<div class="filename"><span class="ep-downloads" title="{name}">'
-            f'<a href="notebooks/{lesson}.ipynb" download="{name}">下载本课 Notebook</a>'
-            '<a href="./#downloads">下载完整教程与数据</a></span></div>'
+            f'<div class="filename"><span class="ep-downloads">'
+            f'<a href="{escape(archive)}" download>下载完整教程与数据</a>'
+            f'<a href="notebooks/{lesson}.ipynb" download="{name}">仅下载本课 Notebook</a>'
+            f'<a href="{source}{quote(name)}">查看源码 ↗</a></span>'
+            f"<small>首次运行请解压完整教程，在 JupyterLab 中打开 <code>{name}</code></small></div>"
         )
 
     pattern = r'<div class="filename"><code>(([DP]?\d{2})-[^<"]+\.ipynb)</code></div>'
@@ -228,7 +310,17 @@ def _gallery(html: str) -> str:
     end = html.index("</header>", start) + len("</header>")
     local = html[html.index("<nav ", start) : html.index("</nav>", start) + len("</nav>")]
     local = local.replace("<nav ", '<nav class="ep-local" ', 1)
-    return html[:start] + navigation("gallery", local) + html[end:]
+
+    def related(match):
+        linked = re.sub(
+            r"[DP]?\d{2}", lambda m: f'<a href="learn.html#lesson{m[0]}">{m[0]}</a>', match[1]
+        )
+        return f"<small>相关课程　{linked}</small>"
+
+    body, count = re.subn(r"<small>相关课程　([^<]+)</small>", related, html[end:])
+    if count != 12:
+        raise ValueError("每幅图例需要提供相关课程")
+    return html[:start] + navigation("gallery", local) + body
 
 
 def _report(html: str) -> str:
@@ -263,7 +355,7 @@ def _images(html: str, assets: Path) -> str:
     return re.sub(r'<img ([^>]*?)src="data:image/png;base64,([^"]+)"([^>]*)>', image, html)
 
 
-def render_pages(course: Path, out: Path, html: str) -> None:
+def render_pages(course: Path, out: Path, html: str, archive: str, rev: str) -> None:
     """Build linked online views, leaving the self-contained originals untouched."""
     assets = out / "assets"
     assets.mkdir(parents=True, exist_ok=True)
@@ -273,7 +365,7 @@ def render_pages(course: Path, out: Path, html: str) -> None:
         page = page.replace("</style>", nav_css() + css + "</style>", 1)
         (out / name).write_text(page, encoding="utf-8")
 
-    write("learn.html", _learn(html), _LEARN_CSS)
+    write("learn.html", _learn(html, archive, rev), _LEARN_CSS)
     atlas = (course / "EpiAI-科研绘图图册.html").read_text(encoding="utf-8")
     write("gallery.html", _gallery(atlas), _GALLERY_CSS)
     report = (course / "examples/practice_report.html").read_text(encoding="utf-8")

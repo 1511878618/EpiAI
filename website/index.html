@@ -19,15 +19,19 @@
 <div class="docs">
 <aside class="side" aria-label="教程导航">
 <div class="rail">
-<h2>快速入门</h2>
-<a href="learn.html#guide">使用说明</a>
+<h2>开始使用</h2>
+<a href="learn.html#guide">学习指南</a>
 <a href="learn.html#guide-s1">配置 Conda 环境</a>
-<a href="#downloads">安装包与示例数据</a>
+<a href="learn.html#data">接入自有数据</a>
+<a href="learn.html#faq">常见问题</a>
 </div>
 <div class="group-head">按主题浏览</div>
 <div id="filters" role="group" aria-label="选择课程主题">@@FILTERS@@</div>
 <div class="rail">
 <h2>参考资料</h2>
+<a href="learn.html#models">模型能力对照表</a>
+<a href="learn.html#kernels">高级模型环境</a>
+<a href="learn.html#parameters">模型调用参数</a>
 <a href="gallery.html">科研绘图图册</a>
 <a href="report.html">多地区回测报告</a>
 <a href="learn.html#service">预测接口源码</a>
@@ -39,27 +43,39 @@
 <div class="start">
 <div class="kicker">EpiAI 官方实战教程 <span>v@@V@@</span></div>
 <h1>虫媒传染病预测</h1>
-<p>以上海市登革热月报为例，学习如何训练预测模型并评估误差。使用自建多地区数据集，比较四类模型并生成回测报告。</p>
+<p>从上海市登革热月报开始，预测未来 3 个月的病例数。随后使用自己的数据比较模型、评估误差并生成多地区回测报告。</p>
 <div class="buttons">
-<a class="primary" href="learn.html#lesson00">第 00 课 · 快速入门 <svg><use href="#arrow"/></svg></a>
+<a class="primary" href="learn.html#lesson00">开始第 00 课 <svg><use href="#arrow"/></svg></a>
 <a href="@@ZIP@@" download><svg><use href="#down"/></svg>下载完整教程</a>
 </div>
-<div class="note">在线阅读无需安装。运行示例需使用 Conda 和 JupyterLab。</div>
+<div class="note">在线阅读无需安装。首次运行请参阅<a href="learn.html#guide-s1">Conda 安装说明</a>。</div>
 </div>
 <figure class="demo">
-<div class="chart-title"><h2>上海市登革热月报</h2><a href="learn.html#lesson13">第 13 课 <svg><use href="#arrow"/></svg></a></div>
+<div class="chart-title"><h2>上海市登革热 · 历史回测</h2><a href="learn.html#lesson13">进阶 · 13 <svg><use href="#arrow"/></svg></a></div>
 <div class="legend"><span>实测值</span><span>Moirai 预测</span><small>病例数（例）</small></div>
 <div id="chart">@@CHARTS@@<output id="tip" hidden></output></div>
 <figcaption><span>预测步长</span><div id="lead" role="group" aria-label="选择预测步长">@@LEADS@@</div></figcaption>
 </figure>
 </section>
 
+<section class="paths" aria-label="学习路径">
+<div class="path-quick"><strong>快速入门</strong>
+<a href="learn.html#lesson00"><b>00</b>生成预测</a><i>→</i>
+<a href="learn.html#lesson02"><b>02</b>回测误差</a><i>→</i>
+<a href="learn.html#lesson04"><b>04</b>比较模型</a></div>
+<nav aria-label="按任务学习">
+<a href="learn.html#lesson01-s1">导入单城市月报</a>
+<a href="learn.html#data">构建多地区数据集</a>
+<a href="learn.html#models">按模型能力选课</a>
+<a href="learn.html#practice">生成多地区报告</a>
+</nav></section>
+
 <section class="catalog">
 <div class="section-head" id="courses"><h2>课程目录 <small>共 28 课</small></h2>
-<label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索课号、标题或关键词" aria-label="搜索全部课程" autocomplete="off"><kbd>/</kbd></label></div>
+<label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索课号、模型或指标" aria-label="搜索全部课程" autocomplete="off"><kbd>/</kbd></label></div>
 <div id="summary" aria-live="polite"></div>
 <div id="lessons">@@LESSONS@@</div>
-<p id="empty" hidden>未找到匹配的课程。请尝试其他课号或关键词。</p>
+<p id="empty" hidden>未找到匹配的课程。试试 <button>自有数据</button> <button>随机森林</button> <button>绘图</button>，或查看<a href="learn.html#faq">常见问题</a>。</p>
 </section>
 
 <section class="gallery">

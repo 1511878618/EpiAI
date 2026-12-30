@@ -111,7 +111,7 @@ footer{font-size:13px;color:var(--muted);padding:22px 0 40px;flex-wrap:wrap}
   .intro{order:0}
   .catalog{order:1;display:contents}
   #courses{order:1;margin-top:26px}
-  #filters{order:2;grid-template-columns:0.7fr repeat(4,1fr);padding:0;border:none;margin:14px 0 6px}
+  #filters{order:2;grid-template-columns:repeat(4,minmax(0,1fr));padding:0;border:none;margin:14px 0 6px}
   #filters button{justify-content:center;font-size:13px;padding-inline:4px}
   #filters span{display:none}
   #summary,#lessons,#empty{order:3}
@@ -164,3 +164,31 @@ footer{font-size:13px;color:var(--muted);padding:22px 0 40px;flex-wrap:wrap}
   #lessons .topic>p,#lessons h3{break-after:avoid}
   .gallery{break-before:page}
 }
+
+.paths{order:0;padding:21px 0 20px;border-bottom:1px solid var(--rule)}
+.paths nav,.path-quick,.path-quick a{display:flex;align-items:center;flex-wrap:wrap}
+.paths nav,.path-quick{gap:12px 20px}
+.path-quick strong{font-size:16px;margin-right:4px}
+.path-quick i{font-style:normal;color:#779099}
+.path-quick a{gap:8px;font-weight:600;color:var(--teal);text-decoration:none}
+.path-quick b{font:600 13px Consolas,monospace;color:var(--teal);background:var(--mint);border-radius:4px;padding:3px 6px}
+.paths nav{margin-top:14px;gap:6px 0}
+.paths nav a{line-height:1.2;font-size:14px;color:var(--blue);padding:0 18px;border-left:1px solid var(--rule)}
+.paths nav a:first-child{padding-left:0;border:none}
+.paths a:hover,.note a{text-decoration:underline;text-underline-offset:4px}
+#empty button{font:inherit;cursor:pointer;border:0;color:var(--teal);background:var(--mint);padding:4px 10px}
+@media(min-width:981px){.intro{padding:32px 0}}
+@media(max-width:790px){
+  .intro{display:contents}
+  .start{order:-1;padding:24px 0 6px}
+  .demo{order:4;margin-top:28px}
+  .paths{padding:12px 0 18px}
+  .path-quick{gap:6px;font-size:14px;justify-content:space-between}
+  .path-quick strong{width:100%;font-size:14px}
+  .path-quick a{gap:4px}
+  .path-quick b{font-size:12px;padding:2px 3px}
+  .paths nav{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .paths nav a{border:0;padding:0}
+  #filters{grid-template-columns:1fr 1fr}
+}
+@media(max-width:390px){.path-quick{font-size:13px}.path-quick i{display:none}#filters button{font-size:13px}}
