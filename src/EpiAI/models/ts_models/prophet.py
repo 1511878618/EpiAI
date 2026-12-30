@@ -88,6 +88,26 @@ class ProphetForecaster(TSMixin):
 
         self._model: Prophet | None = None
         self._last_ds: pd.Timestamp | None = None
+        self._history: pd.DataFrame | None = None
+        self.n_features_ = 0
+
+    @staticmethod
+    def _covariates(X, n_rows, name, expected=None):
+        """Preserve column order, ignoring any external DataFrame row index."""
+        if X is None:
+            if expected:
+                raise ValueError(f"{name} must be provided for a model fitted with X_train.")
+            return pd.DataFrame(index=range(n_rows))
+        values = np.asarray(X, dtype=float)
+        if values.ndim != 2 or values.shape[0] != n_rows or not values.shape[1]:
+            raise ValueError(f"{name} must have shape ({n_rows}, n_features), got {values.shape}")
+        if expected is not None and values.shape[1] != expected:
+            raise ValueError(f"{name} feature mismatch: expected {expected}, got {values.shape[1]}")
+        if not np.isfinite(values).all():
+            raise ValueError(f"{name} must contain only finite values.")
+        # Internal names avoid collisions with Prophet's reserved columns (ds, y, trend...).
+        names = [f"epiai_x{i}" for i in range(values.shape[1])]
+        return pd.DataFrame(values, columns=names)
 
     def fit_sequence(self, y_train, X_train=None, dates=None, **kwargs):
         """Fit Prophet on training sequence.
@@ -96,9 +116,9 @@ class ProphetForecaster(TSMixin):
         ----------
         y_train : array-like, shape (n,)
             Training target values.
-        X_train : ignored
-            Prophet does not use X_train directly; use
-            ``prophet_kwargs`` to add extra regressors instead.
+        X_train : array-like, shape (n, n_features), optional
+            Numeric regressors. At prediction time supply the corresponding
+            values in the same column order for every requested date.
         dates : array-like, optional
             Real date stamps corresponding to y_train. If None,
             synthetic dates are generated.
@@ -107,14 +127,18 @@ class ProphetForecaster(TSMixin):
         y_train = np.nan_to_num(y_train, nan=0.0, posinf=0.0, neginf=0.0)
         if y_train.ndim == 2 and y_train.shape[1] == 1:
             y_train = y_train[:, 0]
-        y_train = np.asarray(y_train).ravel()
+        if y_train.ndim != 1:
+            raise ValueError("Prophet supports one target, of shape (n,) or (n, 1).")
 
         n = len(y_train)
+        regressors = self._covariates(X_train, n, "X_train")
+        if dates is not None and len(dates) != n:
+            raise ValueError("Training dates must match the length of y_train.")
         if n > 0 and np.nanmax(y_train) == np.nanmin(y_train):
             y_train = y_train + np.random.default_rng(42).normal(0, 1e-6, n)
 
         # Use real dates when available
-        if dates is not None and len(dates) == n:
+        if dates is not None:
             ds = pd.DatetimeIndex(pd.to_datetime(dates))
         else:
             from pandas.tseries.offsets import MonthBegin
@@ -123,9 +147,9 @@ class ProphetForecaster(TSMixin):
             _dates = [last_ms + MonthBegin(-i) for i in range(n)]
             ds = pd.DatetimeIndex(reversed(_dates))
 
-        df = pd.DataFrame({"ds": ds, "y": y_train})
+        df = pd.concat([pd.DataFrame({"ds": ds, "y": y_train}), regressors], axis=1)
 
-        self._model = Prophet(
+        model = Prophet(
             growth=self.growth,
             seasonality_mode=self.seasonality_mode,
             yearly_seasonality=self.yearly_seasonality,
@@ -135,18 +159,33 @@ class ProphetForecaster(TSMixin):
             seasonality_prior_scale=self.seasonality_prior_scale,
             **self.prophet_kwargs,
         )
-        self._model.fit(df)
+        for column in regressors:
+            model.add_regressor(column)
+        model.fit(df)
+        self._model = model
+        self.n_features_ = regressors.shape[1]
+        # Prophet standardizes regressors internally. Keep original units for updates.
+        self._history = df
         self._last_ds = ds[-1]
         return self
 
-    def _make_future(self, n_periods: int) -> pd.DataFrame:
-        """Create future DataFrame for Prophet prediction."""
+    def _make_future(self, n_periods: int, X=None, *, dates=None, name="X_future"):
+        """Align each regressor row with the exact requested timestamp."""
         if self._model is None or self._last_ds is None:
             raise RuntimeError("Model not fitted yet.")
-        future = self._model.make_future_dataframe(
-            periods=n_periods, freq="MS", include_history=False,
-        )
-        return future
+        if n_periods <= 0:
+            raise ValueError("n_periods must be positive.")
+        regressors = self._covariates(X, n_periods, name, getattr(self, "n_features_", 0))
+        if dates is None:
+            future = self._model.make_future_dataframe(
+                periods=n_periods, freq="MS", include_history=False,
+            )
+        else:
+            ds = pd.DatetimeIndex(pd.to_datetime(dates))
+            if len(ds) != n_periods or not ds.is_monotonic_increasing or not ds.is_unique:
+                raise ValueError("Expected one increasing, unique date per prediction.")
+            future = pd.DataFrame({"ds": ds})
+        return pd.concat([future.reset_index(drop=True), regressors], axis=1)
 
     def predict_sequence(self, y_test, X_test=None, update_state=True, dates=None, **kwargs):
         """Predict on test sequence.
@@ -155,44 +194,30 @@ class ProphetForecaster(TSMixin):
         ----------
         y_test : array-like, shape (n_test,)
             Test values (used for length).
-        X_test : ignored
+        X_test : array-like, shape (n_test, n_features), optional
+            Required if regressors were supplied during fitting.
         update_state : bool, optional
             If True, append test values and refit (online update).
         dates : array-like, optional
-            Real test dates. When provided, used to compute the exact
-            number of future periods needed, compensating for any gap
-            between training end and test start (e.g. validation set).
+            Explicit test dates, which may follow a validation gap.
 
         Returns
         -------
         np.ndarray, shape (n_test,)
         """
-        n_test = len(y_test)
-        if dates is not None and len(dates) > 0 and self._last_ds is not None:
-            # Use test dates to compute total periods from train end to test end
-            test_end = pd.to_datetime(dates[-1])
-            n_total = ((test_end.year - self._last_ds.year) * 12 +
-                       (test_end.month - self._last_ds.month))
-            future = self._model.make_future_dataframe(
-                periods=n_total, freq="MS", include_history=False,
-            )
-            fcst = self._model.predict(future)
-            # Select only predictions matching test date range
-            test_start = pd.to_datetime(dates[0])
-            mask = fcst["ds"].between(test_start, test_end)
-            pred = fcst.loc[mask, "yhat"].values[:n_test]
-        else:
-            # Fallback: assume consecutive dates (no validation gap)
-            future = self._make_future(n_test)
-            fcst = self._model.predict(future)
-            pred = fcst["yhat"].values
+        future = self._make_future(len(y_test), X_test, dates=dates, name="X_test")
+        pred = self._model.predict(future)["yhat"].to_numpy()
         if self.clip_negative:
             pred = np.clip(pred, 0, None)
 
         if update_state:
-            # Refit with extended history
-            y_train = np.asarray(y_test, dtype=float)
-            self.fit_sequence(y_train)
+            history = getattr(self, "_history", None)
+            if history is None:  # Univariate models saved before regressor support.
+                history = self._model.history[["ds", "y"]]
+            observed = future.assign(y=np.asarray(y_test, dtype=float).reshape(-1))
+            combined = pd.concat([history, observed], ignore_index=True)
+            X = combined.drop(columns=["ds", "y"])
+            self.fit_sequence(combined["y"], None if X.empty else X, dates=combined["ds"])
 
         return pred
 
@@ -203,13 +228,14 @@ class ProphetForecaster(TSMixin):
         ----------
         n_periods : int
             Number of steps to forecast.
-        X_future : ignored
+        X_future : array-like, shape (n_periods, n_features), optional
+            Known future values of the fitted regressors, in training order.
 
         Returns
         -------
         np.ndarray, shape (n_periods, 1, 1)
         """
-        future = self._make_future(n_periods)
+        future = self._make_future(n_periods, X_future)
         fcst = self._model.predict(future)
         pred = fcst["yhat"].values
         if self.clip_negative:

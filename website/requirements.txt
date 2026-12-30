@@ -1,0 +1,4 @@
+nbformat==5.10.4
+beautifulsoup4==4.12.3
+markdown-it-py==2.2.0
+Pygments==2.15.1

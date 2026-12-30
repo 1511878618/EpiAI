@@ -1,0 +1,4 @@
+# Keep the tested teaching files byte-for-byte intact, even with autocrlf.
+* -text
+*.html linguist-generated=true
+*.ipynb linguist-documentation=true

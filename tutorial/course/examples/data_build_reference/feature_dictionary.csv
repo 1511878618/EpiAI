@@ -1,0 +1,22 @@
+﻿column,role,unit,definition,used_as_input
+region_id,地区标识,文本,统一地区代码,False
+time,时间,月初日期,记录所属月份，预测截止为月末,False
+cases,目标及历史输入,例,当月新增报告数，未知不作零,True
+temperature,协变量,°C,月平均气温,True
+tmax,协变量,°C,站点日最高温的月极值,False
+precipitation,协变量,mm,完整站月累计降水的地区平均,True
+pm25,协变量,µg/m³,格点月均浓度的区域加权值,True
+station_count,质控,站,当月完整站点数,False
+population,协变量,人,月末前最近一次已公布的人口,False
+pop_year,审计,年,人口统计年度,False
+pop_released,审计,日,人口公布日期,False
+gdp_100m,协变量,亿元,月末前最近一次已公布的 GDP,False
+gdp_year,审计,年,经济统计年度,False
+gdp_released,审计,日,经济公布日期,False
+area_km2,协变量,km²,固定区划面积,False
+density,协变量,人/km²,可用人口除以面积,True
+inflow,协变量,人,研究地区内部月流入人数,True
+outflow,协变量,人,研究地区内部月流出人数,False
+cases_lag1,协变量,例,上月新增报告数,True
+temperature_lag1,协变量,°C,上月平均气温,False
+cases_mean3,协变量,例,前 3 个完整月的报告数均值,True

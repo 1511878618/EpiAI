@@ -11,8 +11,8 @@ the model's ``paradigm()``:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -40,12 +40,22 @@ class TrainResult:
         (MAE, RMSE, MAPE, R², PearsonR).
     history : dict or None
         Training history (loss curves for torch models).
+    prediction_index : pd.DataFrame or None
+        One row per prediction (entity, as_of, first_target_time). Window
+        models include the final origins even when fewer than horizon
+        targets are known. For TS models the origin depends on the model.
+    actuals : np.ndarray or None
+        Observations on the original scale, shape (N, target_dim), aligned
+        to predictions[:, 0, :]. These pairs are used to compute metrics.
     """
 
     model: BaseForecaster
     predictions: np.ndarray
     metrics: pd.DataFrame
     history: Optional[dict] = None
+    prediction_index: Optional[pd.DataFrame] = None
+    actuals: Optional[np.ndarray] = None
+
     def __repr__(self) -> str:
         return (
             f"TrainResult(model={type(self.model).__name__}, "
@@ -115,6 +125,8 @@ class EpiAITrainer:
 
         if paradigm == "tsfm":
             raise ValueError("TSFM is inference-only; call model.predict(context, horizon)")
+        if paradigm in ("torch", "sklearn") and not len(bundle.train_x):
+            raise ValueError("训练集没有完整窗口。请增加训练历史或缩短 lookback 和 horizon。")
         if paradigm == "torch":
             return self._fit_torch(bundle)
         elif paradigm == "sklearn":
@@ -145,6 +157,8 @@ class EpiAITrainer:
           ``DeploymentRuntime.predict`` 直接从数据末尾外推（gap=0）。
         """
         paradigm = self.model.paradigm()
+        if paradigm in ("torch", "sklearn") and not len(bundle.train_x):
+            raise ValueError("训练集没有完整窗口。请增加训练历史或缩短 lookback 和 horizon。")
         if paradigm == "torch":
             return self._fit_torch_full(bundle)
         elif paradigm == "tsfm":
@@ -170,6 +184,12 @@ class EpiAITrainer:
     # ── Torch path ──────────────────────────────────────────────────
 
     def _fit_torch(self, bundle):
+        # Without complete validation labels there is no early stopping
+        # signal. Use the fixed epoch budget and still score the holdout.
+        if bundle.val_x is None or len(bundle.val_x) == 0:
+            self._fit_torch_full(bundle)
+            self.model.eval()
+            return self._evaluate_windows(bundle)
         try:
             import torch
             import torch.nn as nn
@@ -235,9 +255,7 @@ class EpiAITrainer:
         # Predict
         model.eval()
         with torch.no_grad():
-            preds = model.predict(bundle.test_x)
-
-        return self._build_result(bundle, preds)
+            return self._evaluate_windows(bundle)
 
     def _fit_torch_full(self, bundle):
         """Torch 全量训练：无验证集 → 无 early stopping，按固定 epoch 预算训练。"""
@@ -284,12 +302,11 @@ class EpiAITrainer:
     # ── Sklearn path ────────────────────────────────────────────────
 
     def _fit_sklearn(self, bundle):
-        self.model.fit(
-            bundle.train_x, bundle.train_y,
-            val_x=bundle.val_x, val_y=bundle.val_y,
-        )
-        preds = self.model.predict(bundle.test_x)
-        return self._build_result(bundle, preds)
+        validation = {}
+        if bundle.val_x is not None and len(bundle.val_x):
+            validation = {"val_x": bundle.val_x, "val_y": bundle.val_y}
+        self.model.fit(bundle.train_x, bundle.train_y, **validation)
+        return self._evaluate_windows(bundle)
 
     def _fit_sklearn_full(self, bundle):
         """Sklearn 全量训练：直接 fit 全部窗口样本，无需 val/test。"""
@@ -298,12 +315,30 @@ class EpiAITrainer:
 
     # ── TimeSeries path ─────────────────────────────────────────────
 
+    @staticmethod
+    def _require_single_series(bundle):
+        # Never feed observations of different cities into one stateful model,
+        # including a split that assigns different cities to train and test.
+        col = bundle.entity_col
+        if col and bundle.data.df[col].nunique(dropna=False) > 1:
+            raise ValueError(
+                f"TS models require a single entity. {col!r} 包含多个地区，"
+                "请按地区拆分数据，每个地区单独拟合一个统计模型。"
+            )
+
+    @staticmethod
+    def _ts_targets(bundle, split):
+        # Keep the time dimension even for a single observation.
+        y = bundle.get_y_series(split)
+        return y[:, 0] if y.shape[1] == 1 else y
+
     def _fit_ts(self, bundle):
+        self._require_single_series(bundle)
         # ── TS 模型不使用验证集，合入训练集 ────────────────
         # 验证集对 TS 模型无意义（无 early stopping、无超参选择），
         # 且会在训练集和测试集之间制造日期 gap，导致 forecast 错位。
-        y_train = bundle.get_y_series("train").squeeze()
-        y_test = bundle.get_y_series("test").squeeze()
+        y_train = self._ts_targets(bundle, "train")
+        y_test = self._ts_targets(bundle, "test")
 
         # Extract real dates from the bundle
         try:
@@ -315,7 +350,7 @@ class EpiAITrainer:
 
         # Merge val into train (TS models don't use val)
         if bundle.val_df is not None:
-            y_val = bundle.get_y_series("val").squeeze()
+            y_val = self._ts_targets(bundle, "val")
             y_train = np.concatenate([y_train, y_val])
             if train_dates is not None:
                 val_dates = bundle.val_df[time_col].values
@@ -343,7 +378,6 @@ class EpiAITrainer:
                 X_val = bundle.get_X_series("val")
                 X_train = np.concatenate([X_train, X_val])
         # ── 验证集已合入训练集，train 与 test 直接相邻 ──────────
-        n_test = len(y_test)
 
         # 为所有 TS 模型设置 _last_ds（供 DeploymentRuntime 使用）
         # 这样每个 TS 模型都知道自己的训练结束日期
@@ -384,11 +418,20 @@ class EpiAITrainer:
         elif preds.ndim == 2:
             preds = preds.reshape(preds.shape[0], -1, 1)
 
-        return self._build_result(bundle, preds)
+        # Some TS models forecast the holdout at once, others update
+        # after each step. A shared as_of date would mislabel one of them.
+        col = bundle.entity_col
+        index = pd.DataFrame({
+            "entity": bundle.test_df[col].to_numpy() if col else None,
+            "as_of": pd.NaT,
+            "first_target_time": pd.to_datetime(bundle.test_df[bundle.time_col]).array,
+        })
+        return self._build_result(bundle, preds, bundle.get_y_series("test"), index)
 
     def _fit_ts_full(self, bundle):
         """TS 全量训练：整段序列一次性 fit，无测试集对齐问题。"""
-        y_train = bundle.get_y_series("train").squeeze()
+        self._require_single_series(bundle)
+        y_train = self._ts_targets(bundle, "train")
 
         try:
             time_col = bundle.data.time_col
@@ -428,68 +471,41 @@ class EpiAITrainer:
 
     # ── Internal helpers ────────────────────────────────────────────
 
-    def _build_result(self, bundle, predictions) -> TrainResult:
-        paradigm = self.model.paradigm()
-        if paradigm == "ts":
-            # TS models predict raw time series length
-            n = predictions.shape[0]
-            y_true = bundle.get_y_series("test")[:n]
-            predictions = inverse_predictions(
-                predictions, bundle.target_names, bundle.transforms, y_true=y_true,
+    def _evaluate_windows(self, bundle) -> TrainResult:
+        # Complete H-step windows (bundle.test_x) omit the last H-1 origins
+        # of *each* region. Request one known target per origin for scoring.
+        x, y, index = bundle.evaluation_windows(coverage="first_step", split="test")
+        if not len(x):
+            raise ValueError(
+                "测试集没有可评分的窗口。请检查各地区的历史长度和测试期，"
+                "如需用全部数据训练，请使用 fit_full()。"
             )
-            metrics = _compute_metrics(y_true, predictions, bundle.target_names)
-            return TrainResult(
-                model=self.model,
-                predictions=predictions,
-                metrics=metrics,
-                history=getattr(self, "_history", None),
+        predictions = self.model.predict(x)
+        return self._build_result(bundle, predictions, y[:, 0, :], index)
+
+    def _build_result(self, bundle, predictions, y_true, index) -> TrainResult:
+        predictions = np.asarray(predictions)
+        n, outputs = len(index), len(bundle.target_names)
+        if predictions.ndim != 3 or predictions.shape[0] != n or (
+            predictions.shape[1] < 1 or predictions.shape[2] != outputs
+        ):
+            raise ValueError(
+                f"Expected predictions shaped ({n}, horizon, {outputs}), "
+                f"got {predictions.shape}."
             )
-
-        # ── Window models (torch / sklearn) ────────────────────────
-        # 对每个测试点构造一个输入窗口，使得 ALL N 个测试点都有预测
-        N = bundle.get_y_series("test").shape[0]        # 测试点总数
-        L = bundle.lookback
-        H = bundle.horizon
-
-        # 拼接完整变换后的 DataFrame: train + val + test
-        _dfs = [bundle.train_df]
-        if bundle.val_df is not None:
-            _dfs.append(bundle.val_df)
-        if bundle.test_df is not None:
-            _dfs.append(bundle.test_df)
-        full_df = pd.concat(_dfs, ignore_index=True)
-
-        # test[t] 在 full_df 中的位置
-        test_offset = len(bundle.train_df)
-        if bundle.val_df is not None:
-            test_offset += len(bundle.val_df)
-
-        feature_cols = bundle.feature_names
-        full_input = np.stack([
-            full_df.iloc[test_offset + t - L: test_offset + t][feature_cols].values
-            for t in range(N)
-        ]).astype(np.float32)  # (N, L, n_features)
-
-        full_pred = self.model.predict(full_input)       # (N, H, n_targets)
-
-        # y_true: 所有测试点的真实值
-        y_true = bundle.get_y_series("test")[:N].copy()  # (N, n_targets)
-
-        # 逆变换 step 0
-        _inv_buf = full_pred.copy()
-        y_pred = inverse_predictions(
-            _inv_buf, bundle.target_names, bundle.transforms,
-            y_true=y_true,
+        if y_true.shape != (n, outputs):
+            raise ValueError(f"Expected observations shaped ({n}, {outputs}), got {y_true.shape}.")
+        actuals = y_true.copy()
+        predictions = inverse_predictions(
+            predictions, bundle.target_names, bundle.transforms, y_true=actuals,
         )
-
-        metrics = _compute_metrics(y_true, y_pred, bundle.target_names)
-
-
         return TrainResult(
             model=self.model,
-            predictions=y_pred,          # (N, H, T) step 0 已逆变换
-            metrics=metrics,
+            predictions=predictions,
+            metrics=_compute_metrics(actuals, predictions, bundle.target_names),
             history=getattr(self, "_history", None),
+            prediction_index=index.reset_index(drop=True),
+            actuals=actuals,
         )
 
     def _resolve_device(self):
@@ -571,45 +587,25 @@ def inverse_predictions(
     if transforms is None or not hasattr(transforms, "inverse"):
         return predictions
 
-    predictions = predictions.copy()
-    try:
-        for i, tn in enumerate(target_names):
-            # Inverse-transform ALL horizon steps, not just step 0
-            for h in range(predictions.shape[1]):
-                inv_series = pd.Series(predictions[:, h, i], name=tn)
-                inv_df = transforms.inverse(inv_series.to_frame())
-                predictions[:, h, i] = inv_df[tn].values
-
-            if y_true is not None:
-                inv_series = pd.Series(y_true[:, i], name=tn)
-                inv_y = transforms.inverse(inv_series.to_frame())
-                y_true[:, i] = inv_y[tn].values
-    except Exception:
-        pass  # fall back to raw predictions if inverse fails
+    # Never return a mix of scaled and unscaled targets after a failure.
+    predictions = predictions.astype(np.result_type(predictions.dtype, np.float32), copy=True)
+    for i, tn in enumerate(target_names):
+        for h in range(predictions.shape[1]):
+            column = pd.DataFrame({tn: predictions[:, h, i]})
+            predictions[:, h, i] = transforms.inverse(column)[tn].to_numpy()
+        if y_true is not None:
+            column = pd.DataFrame({tn: y_true[:, i]})
+            y_true[:, i] = transforms.inverse(column)[tn].to_numpy()
 
     return predictions
 
 
 def _compute_metrics(y_true, y_pred, target_names) -> pd.DataFrame:
-    # y_true: (N, target_dim) for window models, (N,) for TS models
-    # y_pred: (N, horizon, target_dim) or (N, 1, target_dim)
+    # Arrays have already been checked against the prediction index.
     rows = []
     for i, tgt in enumerate(target_names):
-        # Use only the first horizon step (index 0)
-        if y_pred.ndim == 3:
-            yp = y_pred[:, 0, i]
-        else:
-            yp = y_pred.ravel()
-
-        if y_true.ndim == 2:
-            yt = y_true[:, i]
-        else:
-            yt = y_true
-
-        # Truncate to same length
-        min_len = min(len(yp), len(yt))
-        yp, yt = yp[:min_len], yt[:min_len]
-
+        yp = y_pred[:, 0, i]
+        yt = y_true[:, i]
         error = yp - yt
         mae = float(np.mean(np.abs(error)))
         rmse = float(np.sqrt(np.mean(error ** 2)))

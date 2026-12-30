@@ -33,6 +33,8 @@ ModelVault 是贯穿全生命周期的自包含单元：
 from __future__ import annotations
 
 import warnings
+from copy import deepcopy
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from typing import Optional
 
@@ -40,7 +42,7 @@ import numpy as np
 import pandas as pd
 
 from EpiAI.dataset import (
-    ForecastPipeline, CsvLoader, TimeSplit, SlidingWindow,
+    ForecastPipeline, DataFrameLoader, TimeSplit, SlidingWindow, validate_panel,
 )
 from EpiAI.dataset.pipeline import PipelineBundle
 from EpiAI.inference import DeploymentRuntime, ModelVault
@@ -67,7 +69,7 @@ def infer_freq(series: pd.Series) -> str | None:
     """Infer frequency from a datetime series, falling back to median gap."""
     from pandas.tseries.frequencies import to_offset
 
-    freq = pd.infer_freq(series.iloc[:10])
+    freq = pd.infer_freq(series.iloc[:10]) if len(series) >= 3 else None
     if freq is not None:
         return freq
 
@@ -117,6 +119,8 @@ class ForecastTask:
         Feature column names.  When ``None``, only the target's own
         lags are used (autoregressive).
     time_col : str, default ``"time"``
+    entity_col : str or None, optional
+        Identifier column for multiple time series.
     freq : str or None, optional
         Pandas frequency string (``"MS"``, ``"D"``, …).  Auto-inferred
         when ``None``.
@@ -141,7 +145,9 @@ class ForecastTask:
         lookback: int = 12,
         split: Optional[TimeSplit] = None,
         transforms: Optional[Compose] = None,
+        *, entity_col: Optional[str] = None,
     ):
+        self.entity_col = entity_col
         self.data = data
         self.target = [target] if isinstance(target, str) else target
         self.features = features or self.target  # default: autoregressive
@@ -151,6 +157,13 @@ class ForecastTask:
         self.split = split or TimeSplit(train_ratio=0.7, val_ratio=0.15)
         self.transforms = transforms
         self.freq = freq
+
+        self.dataset_card = None
+        if entity_col is not None:
+            self.data = validate_panel(
+                self._get_data_for_runtime(), time_col=time_col, entity_col=entity_col,
+                target_cols=self.target, feature_cols=self.features, freq=freq,
+            )
 
         # If freq not provided, infer from data
         if self.freq is None:
@@ -168,11 +181,59 @@ class ForecastTask:
 
     def _get_time_series(self) -> pd.Series:
         """Return the time column as a Series for freq inference."""
-        if isinstance(self.data, pd.DataFrame):
-            return pd.to_datetime(self.data[self.time_col])
-        # CSV — read just the time column
-        df = pd.read_csv(self.data, usecols=[self.time_col])
-        return pd.to_datetime(df[self.time_col])
+        frame = self._get_data_for_runtime()
+        if self.entity_col:
+            frame = frame[frame[self.entity_col] == frame[self.entity_col].iloc[0]]
+        return pd.to_datetime(frame[self.time_col])
+
+    @classmethod
+    def from_dataset(cls, directory, *, entities=None, features=None, transforms=None):
+        """Read a dataset card. features, if supplied, are the complete input columns."""
+        from EpiAI.panel import read_dataset
+        settings, card = read_dataset(directory, entities, features)
+        task = cls(**settings, transforms=transforms)
+        task.dataset_card = card
+        return task
+
+    @property
+    def entities(self):
+        """Identifiers in panel order, or [None] for a single time series."""
+        return [None] if not self.entity_col else self.data[self.entity_col].unique().tolist()
+
+    def series(self, entity=None):
+        """Return one entity in chronological order, in the original units."""
+        if entity not in self.entities:
+            raise ValueError(f"Unknown entity {entity!r}. Choose from {self.entities[:10]}")
+        df = self.data[self.data[self.entity_col] == entity] if self.entity_col else self._get_data_for_runtime()
+        df = df.copy()
+        df[self.time_col] = pd.to_datetime(df[self.time_col])
+        return df.sort_values(self.time_col).reset_index(drop=True)
+
+    @property
+    def signature(self):
+        """Fingerprint all selected observations, columns and split settings."""
+        from EpiAI.backtest import task_signature
+        return task_signature(self)
+
+    def calendar(self, *, coverage="complete", season=None):
+        """Forecast origins and target dates for a rolling test, without fitting."""
+        from EpiAI.backtest import calendar
+        return calendar(self, coverage, season)
+
+    def backtest(self, models, *, mode="auto", coverage="complete", groups=None,
+                 season=None, clip_min=None, model_params=None, trainer_params=None,
+                 standardize=False, context=None, seed=None, keep_models=False):
+        """Evaluate registered models or a mapping of loaded TSFMs on common dates.
+
+        Window models fit once per group (pooled) or entity (local). Statistical
+        models refit at each origin. TSFMs use only past context. Choose complete
+        for all H leads or first_step to score every available first lead.
+        """
+        from EpiAI.backtest import backtest
+        return backtest(self, models, mode=mode, coverage=coverage, groups=groups,
+                        season=season, clip_min=clip_min, model_params=model_params,
+                        trainer_params=trainer_params, standardize=standardize,
+                        context=context, seed=seed, keep_models=keep_models)
 
     def freq_to_season_length(self) -> int:
         return freq_to_season_length(self.freq)
@@ -180,9 +241,12 @@ class ForecastTask:
     def freq_to_time_unit(self) -> str:
         return freq_to_time_unit(self.freq)
 
-    def save_data(self, path: str = "/tmp/_forecast_task_data.csv") -> str:
-        """Write data to CSV and return the path (for ForecastPipeline)."""
+    def save_data(self, path: Optional[str] = None) -> str:
+        """Export a DataFrame. The caller owns the file returned by this method."""
         if isinstance(self.data, pd.DataFrame):
+            if path is None:
+                with NamedTemporaryFile(suffix=".csv", delete=False) as f:
+                    path = f.name
             self.data.to_csv(path, index=False)
             return path
         return self.data
@@ -200,18 +264,19 @@ class ForecastTask:
             ``TimeSplit(train_ratio=1.0)``，使 train 覆盖全部数据；
             为 None 时使用任务创建时的 ``self.split``。
         """
-        csv_path = self.save_data()
+        source = self._get_data_for_runtime()
         pipeline = ForecastPipeline(
-            loader=CsvLoader(
+            loader=DataFrameLoader(
+                entity_col=self.entity_col,
                 time_col=self.time_col,
                 target_cols=self.target,
                 feature_cols=self.features,
             ),
             split=split if split is not None else self.split,
-            transforms=self.transforms,
+            transforms=deepcopy(self.transforms),
             window=SlidingWindow(lookback=self.lookback, horizon=self.horizon),
         )
-        bundle = pipeline.run(csv_path)
+        bundle = pipeline.run(source)
         bundle.freq = self.freq
         return bundle
 
@@ -225,6 +290,8 @@ class ForecastTask:
         """
         cls = get(name)
         paradigm = cls.paradigm()
+        if paradigm == "tsfm":
+            raise ValueError("TSFM is inference-only; call model.predict(context, horizon)")
         if paradigm in ("torch", "sklearn"):
             model_params = dict(
                 input_dim=bundle.n_features,
@@ -280,7 +347,6 @@ class ForecastTask:
         results: dict[str, TrainResult] = {}
         test_data: dict[str, pd.DataFrame] = {}
         time_col = self.time_col
-        test_times = pd.to_datetime(bundle.test_df[self.time_col]) if bundle.test_df is not None else None
 
         # 计算数据+配置指纹（所有模型共享）
         data_fingerprint = self._compute_data_fingerprint(bundle)
@@ -314,28 +380,34 @@ class ForecastTask:
                     td = cached.get("test_data")
                     if td is not None:
                         test_data[name] = td
-                    m = result.metrics.iloc[0]
+                    m = result.metrics.mean(numeric_only=True)
                     print(f"  {name:30s}  ← 缓存  MAE={m['MAE']:.0f}  "
                           f"R²={m['R2']:.3f}  PearsonR={m['PearsonR']:.3f}")
                     continue
 
                 # ── 训练 ──────────────────────────────────────────
                 result = EpiAITrainer(model, verbose=False).fit(bundle)
-                results[name] = result
-                m = result.metrics.iloc[0]
+                m = result.metrics.mean(numeric_only=True)
                 print(f"  {name:30s}  MAE={m['MAE']:.0f}  R²={m['R2']:.3f}  "
                       f"PearsonR={m['PearsonR']:.3f}")
 
-                # 测试集预测 DataFrame
+                # Step 1 at each origin, in original units. For multiple
+                # targets, interleave rows in the declared target order.
                 n_pred = result.predictions.shape[0]
-                y_pred = result.predictions[:, 0, 0]
-                y_true = bundle.get_y_series("test")[:n_pred].ravel()
-                times = test_times[:n_pred] if test_times is not None else range(n_pred)
-                td = pd.DataFrame({
-                    time_col: times,
-                    "y_true": y_true,
-                    "y_pred": y_pred,
-                })
+                y_pred = result.predictions[:, 0, :]
+                y_true = result.actuals
+                if y_pred.shape != y_true.shape:
+                    raise ValueError(f"Prediction shape {y_pred.shape} != target shape {y_true.shape}")
+                index = result.prediction_index
+                times = index["first_target_time"]
+                columns = {time_col: np.repeat(np.asarray(times), len(bundle.target_names))}
+                if self.entity_col:
+                    columns[self.entity_col] = np.repeat(index.entity.to_numpy(), len(bundle.target_names))
+                    columns["as_of"] = np.repeat(index.as_of.to_numpy(), len(bundle.target_names))
+                if len(bundle.target_names) > 1:
+                    columns["target"] = np.tile(bundle.target_names, n_pred)
+                td = pd.DataFrame({**columns, "y_true": y_true.ravel(), "y_pred": y_pred.ravel()})
+                results[name] = result
                 test_data[name] = td
 
                 # ── 写入缓存 ──────────────────────────────────────
@@ -350,7 +422,10 @@ class ForecastTask:
                         }, f)
                     print(f"         → 已缓存至 {cache_path}")
             except Exception as e:
-                # 单模型训练失败 → 跳过并继续其余模型（不中断整批建档）
+                if not skip_on_error:
+                    raise
+                results.pop(name, None)
+                test_data.pop(name, None)
                 skipped.append({"model": name, "error": f"{type(e).__name__}: {e}"})
                 print(f"  ⚠ {name:30s} 训练失败，已跳过 → {type(e).__name__}: {e}")
                 continue
@@ -377,20 +452,18 @@ class ForecastTask:
         import hashlib
 
         h = hashlib.md5()
+        h.update(b"indexed-v2")
+        # Identical normalized windows may represent different original scales.
+        h.update(pd.util.hash_pandas_object(bundle.data.df, index=False).values.tobytes())
 
-        # 数据的行列指纹（不 hash 全部值，用 shape + 行 hash）
+        # 数据的行列指纹
         for split_name in ("train", "val", "test"):
             df = getattr(bundle, f"{split_name}_df")
             if df is not None:
                 h.update(split_name.encode())
                 h.update(str(df.shape).encode())
                 h.update(str(df.columns.tolist()).encode())
-                # 首尾各 3 行 + 随机 3 行
-                sample = pd.concat([
-                    df.head(3), df.tail(3),
-                    df.sample(min(3, len(df)), random_state=42)
-                ]).reset_index(drop=True)
-                h.update(pd.util.hash_pandas_object(sample).sum())
+                h.update(pd.util.hash_pandas_object(df, index=False).values.tobytes())
 
         # 配置
         h.update(str(bundle.freq).encode())
@@ -399,8 +472,7 @@ class ForecastTask:
         h.update(str(self.features).encode())
         h.update(str(self.target).encode())
         h.update(str(bundle.transforms).encode())
-        h.update(str(self.split.train_end).encode())
-        h.update(str(self.split.val_end).encode())
+        h.update(repr((self.entity_col, type(self.split).__name__, vars(self.split))).encode())
 
         return h.hexdigest()
 
@@ -511,7 +583,9 @@ class ForecastTask:
                     if verbose:
                         print(f"         → 已缓存至 {cache_path}")
             except Exception as e:
-                # 单模型全量训练失败 → 跳过并继续其余模型
+                if not skip_on_error:
+                    raise
+                results.pop(name, None)
                 skipped.append({"model": name, "error": f"{type(e).__name__}: {e}"})
                 print(f"  ⚠ {name:30s} 全量训练失败，已跳过 → {type(e).__name__}: {e}")
                 continue
@@ -537,9 +611,12 @@ class ForecastTask:
 
         # 全量模型无留出指标 → 可继承评估期模型的指标供下游使用
         if eval_vault is not None and not eval_vault.metrics.empty:
-            present = [n for n in models if n in eval_vault.metrics.index]
+            present = [n for n in results if n in eval_vault.metrics.index]
             if present:
                 vault.metrics = eval_vault.metrics.loc[present].copy()
+                detail = eval_vault.metrics_by_target
+                if not detail.empty:
+                    vault.metrics_by_target = detail[detail.index.get_level_values("model").isin(present)].copy()
                 vault.metrics_origin = "eval_holdout (compare-phase model)"
         if skipped:
             vault.fit_failures = skipped   # 瞬态记录，不随 save/load 持久化
@@ -584,6 +661,10 @@ class ForecastTask:
         """Get the full dataset as a DataFrame for the runtime data_table."""
         if isinstance(self.data, pd.DataFrame):
             return self.data.copy()
+        if Path(self.data).suffix.lower() in (".parquet", ".pq"):
+            return pd.read_parquet(self.data)
+        if self.entity_col:
+            return pd.read_csv(self.data, dtype={self.entity_col: str}, keep_default_na=False)
         return pd.read_csv(self.data)
 
     def __repr__(self) -> str:

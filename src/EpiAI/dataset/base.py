@@ -95,8 +95,11 @@ class Compose(Transform):
         target_cols: Optional[List[str]] = None,
         feature_cols: Optional[List[str]] = None,
     ) -> "Compose":
-        for t in self.transforms:
+        for i, t in enumerate(self.transforms):
             t.fit(df, target_cols, feature_cols)
+            # Each transform must learn on the output of preceding stages.
+            if i + 1 < len(self.transforms):
+                df = t.transform(df)
         return self
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:

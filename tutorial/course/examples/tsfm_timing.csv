@@ -1,0 +1,5 @@
+model,inputs,seconds
+chronos_21m,cases,1.7346894599999132
+moirai_14m,cases,0.11595353199993497
+moirai_14m,weather,0.2005404170000702
+moirai_14m,weather_calendar,0.31910985199999686

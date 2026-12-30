@@ -1,0 +1,57 @@
+{
+  "name": "my_panel",
+  "file": "my_panel.parquet",
+  "source": "D05",
+  "description": "教学合成数据，仅用于学习流程",
+  "synthetic": true,
+  "epiai_version": "0.7.1",
+  "rows": 279,
+  "columns": 21,
+  "entities": 3,
+  "period": [
+    "2013-04",
+    "2020-12"
+  ],
+  "time_col": "time",
+  "entity_col": "region_id",
+  "targets": [
+    "cases"
+  ],
+  "freq": "MS",
+  "window": {
+    "lookback": 12,
+    "horizon": 3
+  },
+  "split": {
+    "train": 0.6,
+    "val": 0.2,
+    "test": 0.2
+  },
+  "feature_groups": {
+    "自建协变量": [
+      "temperature",
+      "precipitation",
+      "pm25",
+      "density",
+      "inflow",
+      "cases_lag1",
+      "cases_mean3"
+    ]
+  },
+  "input_columns": [
+    "cases",
+    "temperature",
+    "precipitation",
+    "pm25",
+    "density",
+    "inflow",
+    "cases_lag1",
+    "cases_mean3"
+  ],
+  "cutoff": "月末，历史字段需在预测时可获得",
+  "provenance": {
+    "input": "data/processed/model_ready.csv",
+    "input_sha256": "a5ed9a9620f12a93dcf016e5680ec828e4fb759145c2240077a79a67bf4c8c37",
+    "panel_sha256": "891e7e37ffcebec84a03674af042660e358c9ad8f93274bd8e2ca0adf483ec0a"
+  }
+}

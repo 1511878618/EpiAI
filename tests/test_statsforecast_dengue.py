@@ -3,7 +3,7 @@ Test: statsforecast models on real dengue data.
 
 Usage::
 
-    cd /home/xutingfeng/infective_disease/EpiAI-dev
+    cd EpiAI
     python tests/test_statsforecast_dengue.py
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import warnings
 warnings.filterwarnings("ignore")
 
+import os
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ import EpiAI.models.ts_models.statsforecast_bundle  # noqa: F401 — 33 models
 from EpiAI.models.registry import get, list_models
 from EpiAI.trainer import EpiAITrainer
 from EpiAI.dataset import (
-    ForecastPipeline, CsvLoader, TimeSplit, Compose,
+    ForecastPipeline, DataFrameLoader, TimeSplit, Compose,
     StandardScaler, SlidingWindow,
 )
 from EpiAI.dataset.pipeline import PipelineBundle
@@ -39,7 +40,8 @@ from EpiAI.models.adapter import register_backend
 # Data
 # ═════════════════════════════════════════════════════════════════
 
-DATA_PATH = Path.home() / "infective_disease" / "pingtai" / "merged_clean.csv"
+DEFAULT_DATA = Path.home() / "infective_disease" / "pingtai" / "merged_clean.csv"
+DATA_PATH = Path(os.environ.get("EPIAI_DENGUE_CSV", DEFAULT_DATA))
 
 def load_dengue() -> pd.DataFrame:
     """Load and prepare the dengue time series."""
@@ -106,16 +108,14 @@ def test_03_standalone_fit_forecast():
 def test_04_trainer_pipeline():
     """Full pipeline: ForecastPipeline → EpiAITrainer → metrics."""
     df = load_dengue()
-    csv_path = "/tmp/test_dengue.csv"
-    df.to_csv(csv_path, index=False)
 
     bundle = ForecastPipeline(
-        loader=CsvLoader(time_col="time", target_cols="cases",
+        loader=DataFrameLoader(time_col="time", target_cols="cases",
                          feature_cols="cases"),
         split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
         transforms=Compose([StandardScaler(columns=["cases"])]),
         window=SlidingWindow(lookback=12, horizon=3),
-    ).run(csv_path)
+    ).run(df)
 
     models_to_test = ["sf_auto_arima", "sf_auto_ets", "sf_theta"]
     metrics = []
@@ -141,19 +141,17 @@ def test_04_trainer_pipeline():
 def test_05_trainer_multivariate_rejection():
     """TS models correctly reject multi-target data."""
     df = load_dengue()
-    csv_path = "/tmp/test_dengue_multi.csv"
     # Fake a second target column
     df2 = df.copy()
     df2["cases2"] = df2["cases"] * 0.5
-    df2.to_csv(csv_path, index=False)
 
     bundle = ForecastPipeline(
-        loader=CsvLoader(time_col="time", target_cols=["cases", "cases2"],
+        loader=DataFrameLoader(time_col="time", target_cols=["cases", "cases2"],
                          feature_cols="cases"),
         split=TimeSplit(train_ratio=0.7, val_ratio=0.15),
         transforms=Compose([StandardScaler(columns=["cases", "cases2"])]),
         window=SlidingWindow(lookback=12, horizon=3),
-    ).run(csv_path)
+    ).run(df2)
 
     model = get("sf_auto_ets")(season_length=12)
     try:

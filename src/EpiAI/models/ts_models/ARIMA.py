@@ -130,8 +130,8 @@ class AutoARIMAXRollingForecaster(TSMixin):
         if X.shape[0] != T:
             raise ValueError(f"X and y length mismatch: X={X.shape[0]}, y={T}")
 
-        if np.isnan(X).any():
-            raise ValueError("X contains NaN. Please impute or remove missing feature values.")
+        if X.shape[1] == 0 or not np.isfinite(X).all():
+            raise ValueError("X must have at least one column and contain only finite values.")
 
         return X
 
@@ -192,6 +192,8 @@ class AutoARIMAXRollingForecaster(TSMixin):
         """
         Select ARIMA/SARIMAX order on training data and save training history.
         """
+        if pm is None:
+            raise ImportError("ARIMA requires pmdarima. Install with: pip install pmdarima")
         y_train = self._prepare_y(y_train)
         X_train = self._prepare_X(X_train, len(y_train))
 
@@ -307,10 +309,11 @@ class AutoARIMAXRollingForecaster(TSMixin):
     def predict_sequence(self, y_test, X_test=None, update_state: bool = True,
                          return_df: bool = True, **kwargs):
         """
-        Rolling-origin prediction and then update internal history with true y_test/X_test.
-        Only works when  rolling_window_size == 'all'
+        Rolling-origin prediction, optionally appending observed y_test/X_test.
         """
         pred = self.predict(y_test, X_test, return_df=return_df)
+        if not update_state:
+            return pred
 
         y_test_np = self._prepare_y(y_test)
         X_test_np = self._prepare_X(X_test, len(y_test_np))
@@ -340,10 +343,14 @@ class AutoARIMAXRollingForecaster(TSMixin):
 
         if self.X_history_ is None and X_future is not None:
             raise ValueError("Model was fitted without X, so X_future should be None.")
+        if X_future is not None and X_future.shape[1] != self.n_features_:
+            raise ValueError(
+                f"X_future feature mismatch: expected {self.n_features_}, got {X_future.shape[1]}"
+            )
 
         model = self._fit_fixed_order_model(self.y_history_, self.X_history_)
 
-        pred = model.predict(n_periods=n_periods)
+        pred = model.predict(n_periods=n_periods, X=X_future)
 
         return self._clip(pred)
 

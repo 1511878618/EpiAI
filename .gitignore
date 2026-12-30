@@ -116,3 +116,5 @@ node_modules/
 !tutorial/*.ipynb
 tutorial/test/
 tutorial/eval_cache/
+tutorial/cache/
+/_site/

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="EpiAI 官方实战教程，以虫媒传染病预测为例。在线阅读 28 课，浏览科研绘图图册和多地区回测报告，下载完整 Notebook 与示例数据。">
+<title>EpiAI 官方实战教程 · 虫媒传染病预测</title>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="logo" viewBox="0 0 42 42"><rect width="42" height="42" rx="11" fill="#103f43" stroke="none"/><path d="M9 30V17m7 13V11m7 19V20" stroke="#a7eed6" stroke-width="3.6"/><path d="M30 27V13" stroke="#ffbd73" stroke-width="3.6" stroke-dasharray="1 6"/></symbol>
+</defs></svg>
+<a class="skip" href="#courses">跳到课程目录</a>
+<header><div class="wrap top">
+<a class="logo" href="./" aria-label="EpiAI 首页"><svg><use href="#logo"/></svg>EpiAI</a>
+<nav aria-label="网站导航"><a href="#courses">课程目录</a><a href="gallery.html">科研图册</a><a href="report.html">示例报告</a><a href="#downloads">下载</a></nav>
+<a class="git" href="@@REPO@@">GitHub <svg><use href="#arrow"/></svg></a>
+</div></header>
+<main>
+<section class="hero"><div class="wrap stage">
+<div class="intro">
+<div class="label"><i></i>EpiAI 官方实战教程 <span>v@@V@@</span></div>
+<h1>虫媒传染病预测</h1>
+<p>从上海市登革热月报开始，训练第一个预测模型。再用自己的多地区数据比较四类模型，画出预测曲线和误差图。</p>
+<div class="buttons"><a class="primary" href="learn.html#lesson00">开始第 00 课 <svg><use href="#arrow"/></svg></a>
+<a class="secondary" href="@@ZIP@@" download><svg><use href="#down"/></svg>下载完整教程</a></div>
+<div class="note">在线阅读无需安装<span>·</span>运行代码使用 Conda 和 JupyterLab</div>
+</div>
+<div class="demo">
+<div class="chart-title"><h2>上海市登革热月报</h2><div id="lead" role="group" aria-label="预测提前量">@@LEADS@@</div></div>
+<div class="legend"><span>实测值</span><span>Moirai 预测</span><small>病例数（例）</small></div>
+<div id="chart">@@CHARTS@@<output id="tip" hidden></output></div>
+<div class="caption"><span>历史回测 · 病例与气象输入</span><a href="learn.html#lesson13">查看第 13 课 <svg><use href="#arrow"/></svg></a></div>
+</div></div></section>
+
+<section id="courses" class="wrap block">
+<div class="section-head"><h2>课程目录 <small>28 课</small></h2>
+<label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索全部课程" aria-label="按课号、标题或关键词搜索" autocomplete="off"></label></div>
+<div class="catalog">
+<div class="groups"><div id="filters" role="group" aria-label="选择篇章">@@FILTERS@@</div>
+<a class="setup" href="learn.html#guide-s1">首次使用？查看环境配置 <svg><use href="#arrow"/></svg></a></div>
+<div><div id="summary" aria-live="polite"></div>
+<div id="lessons">@@LESSONS@@</div>
+<p id="empty" hidden>没有找到相关课程。试试“气象”“模型”或“P01”。</p>
+</div></div></section>
+
+<section class="band"><div class="wrap block">
+<div class="section-head"><h2>科研绘图图册 <small>12 类图</small></h2>
+<a class="next" href="gallery.html">浏览全部图例与代码 <svg><use href="#arrow"/></svg></a></div>
+<div class="plates">@@PLATES@@</div>
+</div></section>
+
+<section id="downloads" class="wrap block resources">
+<div><div class="label"><i></i>多地区回测</div>
+<h2>一份完整的示例报告</h2><p>用三个地区的合成教学数据，逐项核对预测曲线、模型排名、峰值误差和地区差异。报告包含 5 组图和 30 种方案的评分表。</p>
+<a class="next" href="report.html">阅读示例报告 <svg><use href="#arrow"/></svg></a></div>
+<div><h2>下载与离线使用</h2>
+<p>首次运行建议下载完整教程，解压后在 Pipline 目录配置环境。请使用随包的 EpiAI @@V@@，仓库开发版与教程版可能不同。</p>
+<div class="files">@@FILES@@</div>
+</div>
+</section>
+</main>
+<footer><div class="wrap"><b>EpiAI</b><span>历史回测结果仅用于教学，不能作为实际预警依据。</span><a href="@@REV_URL@@">教程版本 <code>@@REV@@</code> ↗</a></div></footer>
+</body>
+</html>

@@ -16,6 +16,16 @@ import numpy as np
 import pandas as pd
 
 from .base import Transform
+from .container import _columns
+
+
+def _numeric_columns(transform, df):
+    """Numeric identifiers are keys even when the feature list is inferred."""
+    entity_col = getattr(transform, "_entity_col", None)
+    names = transform.columns
+    if names is None:
+        names = df.select_dtypes(include=[np.number]).columns
+    return [c for c in names if c in df.columns and c != entity_col]
 
 
 # ============================================================================
@@ -76,7 +86,7 @@ class StandardScaler(Transform):
     ) -> "StandardScaler":
         cols = self._resolve_columns(df)
         self.mean_ = df[cols].mean()
-        self.std_ = df[cols].std()
+        self.std_ = df[cols].std().fillna(0.0)
         return self
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -98,9 +108,7 @@ class StandardScaler(Transform):
         return df
 
     def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
-        if self.columns is not None:
-            return [c for c in self.columns if c in df.columns]
-        return list(df.select_dtypes(include=[np.number]).columns)
+        return _numeric_columns(self, df)
 
 
 # ============================================================================
@@ -172,9 +180,7 @@ class RobustScaler(Transform):
         return df
 
     def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
-        if self.columns is not None:
-            return [c for c in self.columns if c in df.columns]
-        return list(df.select_dtypes(include=[np.number]).columns)
+        return _numeric_columns(self, df)
 
 
 # ============================================================================
@@ -206,9 +212,7 @@ class Log1pTransform(Transform):
         return df
 
     def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
-        if self.columns is not None:
-            return [c for c in self.columns if c in df.columns]
-        return list(df.select_dtypes(include=[np.number]).columns)
+        return _numeric_columns(self, df)
 
 
 # ============================================================================
@@ -291,9 +295,7 @@ class BoxCoxTransform(Transform):
         return df
 
     def _resolve_columns(self, df: pd.DataFrame) -> List[str]:
-        if self.columns is not None:
-            return [c for c in self.columns if c in df.columns]
-        return list(df.select_dtypes(include=[np.number]).columns)
+        return _numeric_columns(self, df)
 
 
 # ============================================================================
@@ -326,6 +328,10 @@ class SelectColumns(Transform):
             return df[[c for c in self.keep if c in df.columns]]
         if self.drop is not None:
             return df.drop(columns=[c for c in self.drop if c in df.columns])
+        return df
+
+    def inverse(self, df: pd.DataFrame) -> pd.DataFrame:
+        # Retained values were not changed.
         return df
 
 
@@ -430,6 +436,8 @@ class FeatureLag(Transform):
         suffix: str = "_lag",
     ) -> None:
         self.columns = columns
+        if any(not isinstance(lag, (int, np.integer)) or lag < 0 for lag in lags):
+            raise ValueError("Lags must be nonnegative integers.")
         self.lags = sorted(lags)
         self.entity_col = entity_col
         self.drop_na = drop_na
@@ -437,25 +445,24 @@ class FeatureLag(Transform):
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
-        if self.entity_col is not None and self.entity_col in df.columns:
-            parts = []
-            for _, group in df.groupby(self.entity_col):
-                parts.append(self._add_lags(group))
-            df = pd.concat(parts, ignore_index=True)
-        else:
-            df = self._add_lags(df)
-        if self.drop_na:
-            df = df.dropna()
-        return df
-
-    def _add_lags(self, group: pd.DataFrame) -> pd.DataFrame:
-        group = group.copy()
+        entity_col = self.entity_col or getattr(self, "_entity_col", None)
+        groups = (df.groupby(entity_col, observed=True, sort=False)
+                  if entity_col is not None and entity_col in df else df)
+        lagged = []
         for col in self.columns:
-            if col not in group.columns:
+            if col not in df:
                 continue
             for lag in self.lags:
-                group[f"{col}{self.suffix}_{lag}"] = group[col].shift(lag)
-        return group
+                name = f"{col}{self.suffix}_{lag}"
+                df[name] = groups[col].shift(lag)
+                lagged.append(name)
+        if self.drop_na:
+            df = df.dropna(subset=lagged)
+        return df
+
+    def inverse(self, df: pd.DataFrame) -> pd.DataFrame:
+        # Lagging adds features without changing the original target.
+        return df
 
 
 # ============================================================================
@@ -488,6 +495,10 @@ class SlidingWindow:
         ahead: int = 0,
         stride: int = 1,
     ) -> None:
+        for name, value, minimum in (("lookback", lookback, 1), ("horizon", horizon, 1),
+                                     ("stride", stride, 1), ("ahead", ahead, 0)):
+            if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < minimum:
+                raise ValueError(f"{name} must be an integer >= {minimum}.")
         self.lookback = lookback
         self.horizon = horizon
         self.ahead = ahead
@@ -500,89 +511,74 @@ class SlidingWindow:
         feature_cols: Optional[List[str]] = None,
         time_col: Optional[str] = None,
         entity_col: Optional[str] = None,
-    ) -> WindowArrays:
-        """Generate sliding windows from a DataFrame.
+        *,
+        history: Optional[pd.DataFrame] = None,
+        in_frame_order: bool = False,
+    ) -> "WindowArrays":
+        """Build windows independently per entity.
 
-        Parameters
-        ----------
-        df : pd.DataFrame
-            Sorted time-series data.
-        target_cols : list of str
-            Columns to predict.
-        feature_cols : list of str or None
-            Columns to use as input.  When *None*, use all numeric
-            columns that are not targets or time/entity cols.
-        time_col : str or None
-            Not used directly; kept for API consistency.
-        entity_col : str or None
-            When set, windows are generated per entity independently.
-
-        Returns
-        -------
-        WindowArrays
+        History supplies inputs only. All target rows must come from df.
+        Stride starts at the first valid target in this split for each entity.
+        By default the results are grouped by entity, then by time. Set
+        in_frame_order to align results with the input's first target rows.
         """
-        if entity_col is not None and entity_col in df.columns:
-            return self._apply_by_entity(df, target_cols, feature_cols, entity_col)
-
-        return self._apply_single(df, target_cols, feature_cols)
-
-    def _apply_single(
-        self,
-        df: pd.DataFrame,
-        target_cols: List[str],
-        feature_cols: Optional[List[str]] = None,
-    ) -> "WindowArrays":
+        target_cols = _columns(target_cols)
         if feature_cols is None:
-            feature_cols = [c for c in df.select_dtypes(include=[np.number]).columns
-                           if c not in target_cols]
+            excluded = {*target_cols, time_col, entity_col}
+            feature_cols = [c for c in df.select_dtypes(include=[np.number]) if c not in excluded]
+        else:
+            feature_cols = _columns(feature_cols)
 
-        X, Y = [], []
-        n = len(df)
-        for i in range(0, n - self.lookback - self.horizon + 1, self.stride):
-            x_end = i + self.lookback
-            y_start = x_end + self.ahead
-            y_end = y_start + self.horizon
-            if y_end > n:
-                break
-            X.append(df[feature_cols].iloc[i:x_end].values)
-            Y.append(df[target_cols].iloc[y_start:y_end].values)
+        offset = 0 if history is None else len(history)
+        rows = (pd.concat([history, df], ignore_index=True) if offset
+                else df.reset_index(drop=True))
+        if entity_col is not None:
+            if entity_col not in rows or rows[entity_col].isna().any():
+                raise ValueError(f"Missing entity column or identifier: {entity_col!r}.")
+            groups = rows.groupby(entity_col, sort=True, observed=True)
+        else:
+            groups = [(None, rows)]
 
+        # Indices in rows identify whether a row is in the current split.
+        # Indices within each group define that entity's actual time order.
+        x_rows, y_rows = [], []
+        context = self.lookback + self.ahead
+        for _, group in groups:
+            if time_col is not None:
+                group = group.sort_values(time_col, kind="stable")
+            positions = group.index.to_numpy()
+            origins = np.arange(context, len(group) - self.horizon + 1, dtype=int)
+            if offset:
+                origins = origins[positions[origins] >= offset]
+                # A custom split can interleave context and evaluation rows.
+                if self.horizon > 1:
+                    valid = (positions[origins[:, None] + np.arange(self.horizon)] >= offset)
+                    origins = origins[valid.all(axis=1)]
+            origins = origins[::self.stride]
+            x_rows.append(positions[origins[:, None] - context + np.arange(self.lookback)])
+            y_rows.append(positions[origins[:, None] + np.arange(self.horizon)])
+
+        x_rows = np.vstack(x_rows) if x_rows else np.empty((0, self.lookback), dtype=int)
+        y_rows = np.vstack(y_rows) if y_rows else np.empty((0, self.horizon), dtype=int)
+        if in_frame_order:
+            order = np.argsort(y_rows[:, 0], kind="stable")
+            x_rows, y_rows = x_rows[order], y_rows[order]
+
+        times = rows[time_col].array if time_col is not None else rows.index.to_numpy()
+        first = y_rows[:, 0]
+        index = pd.DataFrame({
+            "entity": rows[entity_col].array[first] if entity_col is not None else [None] * len(first),
+            "as_of": times[x_rows[:, -1]],
+            "first_target_time": times[first],
+            "target_times": [tuple(times[indices]) for indices in y_rows],
+            "lead": [tuple(range(self.ahead + 1, self.ahead + self.horizon + 1))] * len(first),
+        })
         return WindowArrays(
-            x=np.array(X, dtype=np.float32),
-            y=np.array(Y, dtype=np.float32),
+            x=rows[feature_cols].to_numpy(dtype=np.float32)[x_rows],
+            y=rows[target_cols].to_numpy(dtype=np.float32)[y_rows],
             feature_names=feature_cols,
             target_names=target_cols,
-        )
-
-    def _apply_by_entity(
-        self,
-        df: pd.DataFrame,
-        target_cols: List[str],
-        feature_cols: Optional[List[str]] = None,
-        entity_col: str = "entity",
-    ) -> "WindowArrays":
-        if feature_cols is None:
-            feature_cols = [c for c in df.select_dtypes(include=[np.number]).columns
-                           if c not in target_cols and c != entity_col]
-
-        all_x, all_y = [], []
-        for _, group in df.groupby(entity_col):
-            group = group.sort_index()
-            n = len(group)
-            for i in range(0, n - self.lookback - self.horizon + 1, self.stride):
-                x_end = i + self.lookback
-                y_start = x_end + self.ahead
-                y_end = y_start + self.horizon
-                if y_end > n:
-                    break
-                all_x.append(group[feature_cols].iloc[i:x_end].values)
-                all_y.append(group[target_cols].iloc[y_start:y_end].values)
-
-        return WindowArrays(
-            x=np.array(all_x, dtype=np.float32),
-            y=np.array(all_y, dtype=np.float32),
-            feature_names=feature_cols,
-            target_names=target_cols,
+            index=index,
         )
 
     def apply_features_only(
@@ -601,7 +597,7 @@ class SlidingWindow:
         n = len(df)
         for i in range(0, n - self.lookback + 1, self.stride):
             X.append(df[feature_cols].iloc[i:i + self.lookback].values)
-        return np.array(X, dtype=np.float32)
+        return np.array(X, dtype=np.float32).reshape(len(X), self.lookback, len(feature_cols))
 
 
 # ============================================================================
@@ -625,7 +621,9 @@ class WindowArrays:
         y: np.ndarray,
         feature_names: List[str],
         target_names: List[str],
+        index: Optional[pd.DataFrame] = None,
     ) -> None:
+        self.index = index
         self.x = x
         self.y = y
         self.feature_names = feature_names

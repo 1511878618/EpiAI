@@ -144,16 +144,16 @@ class DLinearForecaster(nn.Module, TorchMixin):
 
     当前实现特点：
     - 输入支持多变量（input_dim）
-    - 当前输出限制为单目标预测（target_dim=1）
+    - 输出支持一个或多个目标（target_dim ≥ 1）
     - 输出形式统一为 (B, horizon, target_dim)，便于整合进预测框架
 
     输入输出形式：
     - 输入:  (B, lookback, input_dim)
-    - 输出:  (B, horizon, 1)
+    - 输出:  (B, horizon, target_dim)
 
     说明：
     - 该实现中 seasonal 和 trend 共用同一个线性映射结构
-    - 模型最终会对特征维做平均，得到单目标输出
+    - 单目标保留原有特征均值，多目标对每个目标独立映射
     """
 
     def __init__(
@@ -172,22 +172,18 @@ class DLinearForecaster(nn.Module, TorchMixin):
         self.horizon = horizon
         self.target_dim = target_dim
 
-        # 当前版本只支持单目标预测
-        if target_dim != 1:
-            raise ValueError(
-                f"{type(self).__name__} currently supports only univariate forecasting "
-                f"(target_dim=1), but got target_dim={target_dim}."
-            )
+        if isinstance(target_dim, bool) or not isinstance(target_dim, int) or target_dim < 1:
+            raise ValueError("target_dim must be a positive integer")
 
         # ===== 序列分解模块 =====
         self.decomposition = SeriesDecomp(kernel_size=kernel_size)
 
         # ===== 线性映射层 =====
-        # 将 lookback × input_dim 展平后映射到 horizon × input_dim
+        # 单目标沿用原有权重尺寸，多目标为每一步的每个目标分配独立输出
         # seasonal 和 trend 分支共用相同结构，但前向中分别调用
         self.linear = nn.Linear(
             in_features=lookback * input_dim,
-            out_features=horizon * input_dim,
+            out_features=horizon * (input_dim if target_dim == 1 else target_dim),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -198,14 +194,14 @@ class DLinearForecaster(nn.Module, TorchMixin):
         - x: 输入序列，shape = (B, lookback, input_dim)
 
         返回：
-        - y: 预测结果，shape = (B, horizon, 1)
+        - y: 预测结果，shape = (B, horizon, target_dim)
 
         计算流程：
         1. 对输入序列进行分解，得到 seasonal 和 trend
         2. 分别展平后送入线性层
         3. reshape 回未来时间序列形式
         4. 将两个分支结果相加
-        5. 对特征维求均值，得到单目标预测
+        5. 单目标对通道维求均值，多目标直接返回各输出通道
         """
 
         # batch size
@@ -222,27 +218,13 @@ class DLinearForecaster(nn.Module, TorchMixin):
         trend_flat = trend_init.reshape(bsz, -1)
 
         # ===== 分别进行线性映射 =====
-        # (B, horizon * input_dim)
         seasonal_out = self.linear(seasonal_flat)
         trend_out = self.linear(trend_flat)
 
-        # ===== reshape 回时间序列形式 =====
-        # (B, horizon, input_dim)
-        seasonal_out = seasonal_out.reshape(bsz, self.horizon, self.input_dim)
-        trend_out = trend_out.reshape(bsz, self.horizon, self.input_dim)
-
-        # ===== 合并 seasonal 和 trend 两个分支 =====
-        # (B, horizon, input_dim)
-        y = seasonal_out + trend_out
-
-        # ===== 压缩特征维，得到单目标预测 =====
-        # (B, horizon)
-        y = y.mean(dim=2)
-
-        # 保持输出维度统一为 (B, horizon, target_dim)
-        # (B, horizon, 1)
-        y = y.unsqueeze(-1)
-
+        # Preserve the single-target checkpoint layout and averaging operation.
+        y = (seasonal_out + trend_out).reshape(bsz, self.horizon, -1)
+        if self.target_dim == 1:
+            return y.mean(dim=2, keepdim=True)
         return y
 
     def reset_parameters(self) -> None:

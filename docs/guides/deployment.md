@@ -30,6 +30,15 @@ preds = runtime.predict(horizon=12)  # → pd.DataFrame
 
 ---
 
+
+> **DEPRECATED (v0.8)** — `DeploymentRuntime` 职责已并入 `ModelVault`：
+> vault 为自包含生命周期单元（评估档案 + fit_full 全量权重 + data_table + predict/feed）。
+> 推荐用法见 [README 部署流程](../../README.md) 与 [服务器端指南](../../README-server.md)。
+> 本节保留仅作旧接口迁移参考（`DeploymentRuntime` 仍是可用兼容壳）。
+
+
+---
+
 ## InferencePipeline
 
 一个训练好的模型 + 对应的 transforms，提供 `predict(df)` 和 `forecast(steps)`。

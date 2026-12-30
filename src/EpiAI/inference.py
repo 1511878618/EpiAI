@@ -6,10 +6,11 @@ Usage::
 
     # After training
     result = EpiAITrainer(model).fit(bundle)
-    inferer = InferencePipeline.from_train_result(result)
+    inferer = InferencePipeline.from_train_result_with_bundle(result, bundle)
 
     # Single-step prediction (torch / sklearn)
     pred = inferer.predict(new_df)          # (N, horizon, target_dim)
+    by_city = inferer.predict_by_entity(panel_df)  # for a panel model
 
     # Pure forecast (ARIMA / ETS)
     forecast = inferer.forecast(steps=6)
@@ -33,6 +34,7 @@ from __future__ import annotations
 import json
 import pickle
 import shutil
+import warnings
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -175,6 +177,8 @@ class InferencePipeline:
         Names of target columns.
     paradigm : {"torch", "sklearn", "ts"}
         Model paradigm.
+    entity_col, time_col : str or None
+        Columns identifying the series and ordering observations within it.
     """
 
     def __init__(
@@ -186,6 +190,8 @@ class InferencePipeline:
         feature_names: List[str],
         target_names: List[str],
         paradigm: str,
+        entity_col: Optional[str] = None,
+        time_col: Optional[str] = None,
     ) -> None:
         self.model = model
         self.transforms = transforms
@@ -194,6 +200,8 @@ class InferencePipeline:
         self.feature_names = list(feature_names)
         self.target_names = list(target_names)
         self.paradigm = paradigm
+        self.entity_col = entity_col
+        self.time_col = time_col
         # 记录模型 init 参数，供 retrain 时重建模型实例使用
         self.model_config: dict = {}
 
@@ -230,6 +238,8 @@ class InferencePipeline:
             feature_names=bundle.feature_names,
             target_names=bundle.target_names,
             paradigm=result.model.paradigm(),
+            entity_col=getattr(bundle, "entity_col", None),
+            time_col=getattr(bundle, "time_col", None),
         )
 
     @classmethod
@@ -241,6 +251,8 @@ class InferencePipeline:
         horizon: int = 3,
         feature_names: Optional[List[str]] = None,
         target_names: Optional[List[str]] = None,
+        entity_col: Optional[str] = None,
+        time_col: Optional[str] = None,
     ) -> "InferencePipeline":
         """Build from individual components (for manual assembly)."""
         return cls(
@@ -251,6 +263,8 @@ class InferencePipeline:
             feature_names=feature_names or [],
             target_names=target_names or [],
             paradigm=model.paradigm(),
+            entity_col=entity_col,
+            time_col=time_col,
         )
 
     # ── Prediction ──────────────────────────────────────────────
@@ -262,7 +276,8 @@ class InferencePipeline:
         ----------
         df : pd.DataFrame
             New data with the same columns as training data
-            (must contain ``feature_names``).
+            (including ``entity_col`` when configured). Pass one entity
+            at a time or use ``predict_by_entity`` for a panel.
 
         Returns
         -------
@@ -275,6 +290,20 @@ class InferencePipeline:
                 "TS-paradigm models do not support predict(df). "
                 "Use forecast() or update() instead."
             )
+
+        if self.entity_col:
+            col = self.entity_col
+            if col not in df or df[col].isna().any():
+                raise ValueError(f"请保留无缺失的地区列 {col!r}，以便检查输入窗口。")
+            if df[col].nunique() > 1:
+                raise ValueError(
+                    f"{col!r} 包含多个地区。请用 predict_by_entity(df) 逐地预测。"
+                )
+        if self.time_col and self.time_col in df:
+            dates = pd.to_datetime(df[self.time_col])
+            if dates.isna().any() or dates.duplicated().any():
+                raise ValueError(f"同一序列的时间列 {self.time_col!r} 存在缺失或重复。")
+            df = df.assign(**{self.time_col: dates}).sort_values(self.time_col, ignore_index=True)
 
         # 1. Apply transforms (no re-fitting)
         df_t = self._apply_transforms(df)
@@ -295,6 +324,27 @@ class InferencePipeline:
 
         # 4. Inverse transform predictions back to original scale
         return self._inverse_target(raw_pred)
+
+    def predict_by_entity(self, df: pd.DataFrame, *, entity_col: Optional[str] = None) -> dict:
+        """Return a prediction array per entity, using independent histories.
+
+        Rows are sorted by the configured time column within each entity.
+        If it is absent, pass rows in chronological order.
+        """
+        col = entity_col or self.entity_col
+        if not col or col not in df:
+            raise ValueError("请通过 entity_col 指定输入表中的地区列。")
+        if self.entity_col and col != self.entity_col:
+            raise ValueError(f"地区列名应与训练时一致，即 {self.entity_col!r}。")
+        if df[col].isna().any():
+            raise ValueError(f"地区列 {col!r} 不能包含缺失值。")
+        out = {}
+        for entity, group in df.groupby(col, sort=False, observed=True):
+            try:
+                out[entity] = self.predict(group if self.entity_col else group.drop(columns=col))
+            except ValueError as exc:
+                raise ValueError(f"{col}={entity!r}: {exc}") from exc
+        return out
 
     def forecast(self, steps: int, X_future: Optional[pd.DataFrame] = None,
                  level: Optional[int] = None) -> np.ndarray:
@@ -320,7 +370,24 @@ class InferencePipeline:
                 "forecast() is only for TS-paradigm models. "
                 "Use predict() for window-based models."
             )
-        X_arr = X_future.values if X_future is not None else None
+        X_arr = None
+        if X_future is None and self.exogenous_names:
+            raise ValueError(f"X_future must provide columns {self.exogenous_names} for {steps} steps")
+        if X_future is not None:
+            if not isinstance(X_future, pd.DataFrame) or len(X_future) != steps:
+                raise ValueError(f"X_future must be a DataFrame with {steps} rows")
+            if self.entity_col and self.entity_col in X_future:
+                if X_future[self.entity_col].nunique(dropna=False) > 1:
+                    raise ValueError("X_future 只能包含一个地区的未来特征。")
+                X_future = X_future.drop(columns=self.entity_col)
+            cols = self.exogenous_names
+            if cols:
+                if not X_future.columns.is_unique or not set(cols).issubset(X_future):
+                    raise ValueError(f"X_future must provide unique columns {cols}")
+                X_future = X_future.loc[:, cols]
+            X_arr = self._apply_transforms(X_future).to_numpy(dtype=float)
+            if not np.isfinite(X_arr).all():
+                raise ValueError("X_future must contain only finite values")
         if X_arr is not None:
             raw = self.model.forecast(steps, X_arr, level=level)
         else:
@@ -339,6 +406,13 @@ class InferencePipeline:
             self.model._last_ci = ci
 
         return self._inverse_target(raw)
+
+    @property
+    def exogenous_names(self) -> list[str]:
+        """Match the order of the exogenous columns used by EpiAITrainer."""
+        if self.paradigm != "ts" or not getattr(self.model, "exogenous_supported", False):
+            return []
+        return [name for name in self.feature_names if name not in self.target_names]
 
     def update(
         self,
@@ -401,6 +475,8 @@ class InferencePipeline:
 
         config = {
             "paradigm": self.paradigm,
+            "entity_col": self.entity_col,
+            "time_col": self.time_col,
             "lookback": self.lookback,
             "horizon": self.horizon,
             "feature_names": self.feature_names,
@@ -450,6 +526,8 @@ class InferencePipeline:
             feature_names=config["feature_names"],
             target_names=config["target_names"],
             paradigm=config["paradigm"],
+            entity_col=config.get("entity_col"),
+            time_col=config.get("time_col"),
         )
 
     # ── Internal helpers ────────────────────────────────────────
@@ -481,6 +559,36 @@ class InferencePipeline:
 # =====================================================================
 # ModelVault — multi-model store, compare & deploy
 # =====================================================================
+
+def _split_metadata(split) -> dict:
+    """Keep built-in split parameters JSON-safe without coercing entity IDs to strings."""
+    info = {"type": type(split).__name__}
+    if hasattr(split, "split_map"):
+        # A JSON object's keys are always strings. Records distinguish 1 and "1".
+        info["split_map"] = [
+            {
+                "entity": key.item() if isinstance(key, np.generic) else key,
+                "train_end": str(train_end),
+                "val_end": str(val_end),
+            }
+            for key, (train_end, val_end) in split.split_map.items()
+        ]
+    for name in ("train_end", "val_end", "train_ratio", "val_ratio",
+                 "train_idx", "val_idx", "test_idx",
+                 "train_entities", "val_entities", "test_entities",
+                 "n_splits", "val_horizon", "expanding", "train_len"):
+        if not hasattr(split, name):
+            continue
+        value = getattr(split, name)
+        if isinstance(value, pd.Timestamp):
+            value = str(value)
+        elif isinstance(value, (np.generic, np.ndarray)):
+            value = value.tolist()
+        elif isinstance(value, (list, tuple, set)):
+            value = [v.item() if isinstance(v, np.generic) else v for v in value]
+        info[name] = value
+    return info
+
 
 class ModelVault:
     """自包含的模型单元：评估档案 + 上线模型 + 在线预测，贯穿全生命周期。
@@ -531,7 +639,9 @@ class ModelVault:
         event_threshold, estimated_at}。由 ``evaluate_risk(persist=True)``
         写入；predict 用模型专属 cutoff 做 0/1 报警判定（feed/重训不动）。
     test_predictions : dict of str → pd.DataFrame
-        compare 档案：每模型 {time, y_true, y_pred}。
+        compare 档案：每模型 {time, y_true, y_pred}，多目标多一列 target。
+    metrics_by_target : pd.DataFrame
+        按 (model, target) 索引的留出指标。metrics 按模型对各目标等权平均。
     """
 
     def __init__(
@@ -542,6 +652,7 @@ class ModelVault:
     ) -> None:
         self.models = models
         self.metrics = metrics
+        self.metrics_by_target = pd.DataFrame()
         self.bundle = bundle
 
         # ── 生命周期 / 档案 ──────────────────────────────────
@@ -578,6 +689,7 @@ class ModelVault:
         """
         pipelines: Dict[str, InferencePipeline] = {}
         rows = []
+        by_target = {}
 
         for name, result in results.items():
             if not hasattr(result, "_bundle") or result._bundle is None:
@@ -585,8 +697,12 @@ class ModelVault:
             pip = InferencePipeline.from_train_result(result)
             pipelines[name] = pip
 
-            m = result.metrics.iloc[0] if len(result.metrics) else None
+            # Keep one row per model for compatibility. Multi-target scores
+            # are macro averages; detail remains available for model selection.
+            m = result.metrics.mean(numeric_only=True) if len(result.metrics) else None
             if m is not None:
+                if "target" in result.metrics:
+                    by_target[name] = result.metrics.set_index("target")
                 rows.append({
                     "model": name,
                     "paradigm": result.model.paradigm(),
@@ -595,7 +711,7 @@ class ModelVault:
                     "MAPE": m.get("MAPE", float("nan")),
                     "R2": m["R2"],
                     "PearsonR": m["PearsonR"],
-                    "n": m["n"],
+                    "n": int(m["n"]),
                 })
             else:
                 # 全量训练模型（fit_full）无留出指标 → 占位 NaN 行
@@ -610,8 +726,12 @@ class ModelVault:
                     "n": float("nan"),
                 })
 
-        metrics = pd.DataFrame(rows).set_index("model")
-        return cls(pipelines, metrics, bundle)
+        columns = ["model", "paradigm", "MAE", "RMSE", "MAPE", "R2", "PearsonR", "n"]
+        metrics = pd.DataFrame(rows, columns=columns).set_index("model")
+        vault = cls(pipelines, metrics, bundle)
+        if by_target:
+            vault.metrics_by_target = pd.concat(by_target, names=["model", "target"])
+        return vault
 
     # ── Query ───────────────────────────────────────────────────
 
@@ -619,10 +739,22 @@ class ModelVault:
         """Return comparison table (sorted by Pearson r descending)."""
         return self.metrics.sort_values("PearsonR", ascending=False)
 
-    def best(self, metric: str = "PearsonR") -> str:
-        """Return the name of the best model by *metric*.  Higher is better."""
-        best_name = self.metrics[metric].idxmax()
-        return best_name  # type: ignore[no-any-return]
+    def best(self, metric: str = "PearsonR", *, target: Optional[str] = None) -> str:
+        """Minimize error metrics, maximize correlations and R².
+
+        With multiple targets, pass target=... for a specific output, or
+        omit it for the mean score over targets with defined measurements.
+        """
+        metrics = self.metrics
+        if target is not None:
+            if self.metrics_by_target.empty:
+                raise ValueError("No per-target metrics are available")
+            metrics = self.metrics_by_target.xs(target, level="target")
+        scores = pd.to_numeric(metrics[metric], errors="raise")
+        scores = scores[np.isfinite(scores)]
+        if scores.empty:
+            raise ValueError(f"No finite {metric} values available for model selection")
+        return scores.idxmin() if metric.upper() in {"MAE", "RMSE", "MAPE", "MSE", "SMAPE"} else scores.idxmax()
 
     def get(self, name: str) -> InferencePipeline:
         """Get a specific model's inference pipeline."""
@@ -665,28 +797,29 @@ class ModelVault:
         """
         self.config = {
             "time_col": task.time_col,
+            "entity_col": getattr(task, "entity_col", None),
             "freq": task.freq,
             "lookback": task.lookback,
             "horizon": task.horizon,
             "targets": list(task.target),
             "features": list(task.features) if task.features else None,
-            "split": {
-                "train_end": str(task.split.train_end) if task.split.train_end else None,
-                "val_end": str(task.split.val_end) if task.split.val_end else None,
-                "train_ratio": task.split.train_ratio,
-                "val_ratio": task.split.val_ratio,
-            },
+            "split": _split_metadata(task.split),
             "created": str(pd.Timestamp.now()),
         }
         from copy import deepcopy
         self._transforms_def = deepcopy(task.transforms)
         self.data_table = data_df.copy().reset_index(drop=True)
+        col = self.config["entity_col"]
+        if col:
+            if col not in data_df or data_df[col].isna().any():
+                raise ValueError(f"存档需要无缺失的地区列 {col!r}。")
+            self.config["entity_is_string"] = pd.api.types.infer_dtype(data_df[col]) == "string"
         if self.config["time_col"] in self.data_table.columns:
             self.data_table[self.config["time_col"]] = pd.to_datetime(
                 self.data_table[self.config["time_col"]]
             )
             self.data_table = self.data_table.sort_values(
-                self.config["time_col"]).reset_index(drop=True)
+                self.config["time_col"], kind="stable").reset_index(drop=True)
         self._sync_time_state()
         return self
 
@@ -702,6 +835,11 @@ class ModelVault:
 
     # ── 阶段守卫 ────────────────────────────────────────────────
 
+    def _require_single_entity(self, action: str) -> None:
+        col = self.config.get("entity_col")
+        if col and not self.data_table.empty and self.data_table[col].nunique(dropna=False) > 1:
+            raise ValueError(f"{action}() 只支持单地区，请先按 {col!r} 分开建档。")
+
     def _require_online(self, action: str = "predict") -> None:
         """predict/feed 等运行操作要求 vault 已进入上线态。"""
         if self.phase not in ("full", "legacy"):
@@ -716,7 +854,9 @@ class ModelVault:
     # ════════════════════════════════════════════════════════════════
 
     def predict(self, horizon: int = 1,
-                level: Optional[int] = None) -> pd.DataFrame:
+                level: Optional[int] = None, *,
+                X_future: Optional[pd.DataFrame] = None,
+                entity: Any = None) -> pd.DataFrame:
         """预测未来 horizon 步，返回 时间×模型 表格（原始尺度）。
 
         要求 vault 已 ``fit_full()``（运行区为全量训练的最终权重），
@@ -731,16 +871,41 @@ class ModelVault:
             置信水平（如 95）。支持此参数的模型会在原预测值旁追加
             ``{model}_lo`` / ``{model}_hi`` 列。
 
+        X_future : pandas.DataFrame or None
+            TS 外生变量未来值。按时间递增，提供 horizon 行，列名同训练期。
+        entity : optional
+            多地区模型需指定地区。使用该地区最后一次观测作为预测起点。
+
         Returns
         -------
         pd.DataFrame
-            行 = 未来时间点，列 = 模型名（及 CI / 风险等级列）。
+            单目标每时间点一行。多目标按时间和 target 排列，每目标一行。
         """
         self._require_online("predict")
+        if isinstance(horizon, bool) or not isinstance(horizon, (int, np.integer)) or horizon < 1:
+            raise ValueError("horizon must be a positive integer")
+        targets = self.config.get("targets") or ["target"]
+        if len(targets) > 1 and (self.risk_scorers or self.risk_cutoffs):
+            raise ValueError("Risk scoring requires a single target")
         if self.data_table.empty:
             raise RuntimeError("data_table 为空，无法预测。")
         tc = self.config.get("time_col", "time")
-        last_time = pd.to_datetime(self.data_table[tc].iloc[-1])
+        col = self.config.get("entity_col")
+        history = self.data_table
+        if col:
+            if entity is None:
+                if history[col].nunique(dropna=False) > 1:
+                    raise ValueError(f"请用 predict(entity=...) 指定 {col!r} 中的一个地区。")
+                entity = history[col].iloc[0]
+            history = history.loc[history[col] == entity]
+            if history.empty:
+                raise ValueError(f"没有 {col}={entity!r} 的历史记录。")
+            if isinstance(X_future, pd.DataFrame) and col in X_future:
+                if X_future[col].isna().any() or not X_future[col].eq(entity).all():
+                    raise ValueError(f"X_future 必须只包含 {col}={entity!r} 的未来特征。")
+        elif entity is not None:
+            raise ValueError("该模型未指定 entity_col，无法按地区筛选。")
+        last_time = pd.to_datetime(history[tc].iloc[-1])
         future = pd.date_range(
             start=last_time + self._time_delta,
             periods=horizon,
@@ -757,7 +922,19 @@ class ModelVault:
                     # 按 vault 自身 freq 计步，月/周/日通用
                     gap = len(pd.date_range(last_ds, last_time,
                                             freq=self._time_delta)) - 1
-                    raw = inferer.forecast(gap + horizon, level=level)
+                    exog = None
+                    cols = inferer.exogenous_names
+                    if cols:
+                        if (not isinstance(X_future, pd.DataFrame) or len(X_future) != horizon
+                                or not X_future.columns.is_unique or not set(cols).issubset(X_future)):
+                            raise ValueError(f"X_future must have {horizon} rows and columns {cols}")
+                        if tc in X_future and not pd.DatetimeIndex(X_future[tc]).equals(future):
+                            raise ValueError(f"X_future column {tc!r} does not match forecast dates")
+                        exog = X_future.loc[:, cols]
+                        if gap:
+                            gap_data = history.loc[history[tc] > last_ds, cols]
+                            exog = pd.concat([gap_data, exog], ignore_index=True)
+                    raw = inferer.forecast(gap + horizon, X_future=exog, level=level)
                     pred = np.asarray(raw, dtype=np.float32).ravel()
                     pred = pred[-horizon:]
                     ci = getattr(inferer.model, "_last_ci", None)
@@ -768,21 +945,31 @@ class ModelVault:
                         }
                 else:
                     lb = inferer.lookback
-                    if len(self.data_table) < lb:
+                    if len(history) < lb:
                         raise RuntimeError(
-                            f"需要 {lb} 行历史, 当前 {len(self.data_table)}.")
-                    x_df = self.data_table.iloc[-lb:][inferer.feature_names]
-                    raw = inferer.predict(x_df)
+                            f"需要 {lb} 行历史, 当前 {len(history)}.")
+                    raw = inferer.predict(history.iloc[-lb:])
                     raw = np.asarray(raw, dtype=np.float32)
                     n_out = min(horizon, raw.shape[1])
-                    pred = raw[0, :n_out, 0]
+                    if raw.shape[2] != len(targets):
+                        raise ValueError(f"Expected {len(targets)} output channels, got {raw.shape[2]}")
+                    pred = raw[0, :n_out, :].ravel()
                     if n_out < horizon:
-                        pred = np.pad(pred, (0, horizon - n_out),
+                        pred = np.pad(pred, (0, (horizon - n_out) * len(targets)),
                                       'constant', constant_values=np.nan)
                 results[name] = pred
-            except Exception:
-                results[name] = np.full(horizon, np.nan)
+            except Exception as exc:
+                if self.strict:
+                    raise
+                warnings.warn(f"Forecast failed for {name}: {exc}", RuntimeWarning)
+                results[name] = np.full(horizon * len(targets), np.nan)
 
+        if len(targets) > 1:
+            index = pd.MultiIndex.from_product([future, targets], names=[tc, "target"])
+            output = pd.DataFrame(results, index=index).reset_index()
+            if col:
+                output.insert(0, col, entity)
+            return output
         result_df = pd.DataFrame(results, index=future)
         for mname, bounds in ci_bounds.items():
             result_df[f"{mname}_lo"] = bounds["lower"]
@@ -796,14 +983,14 @@ class ModelVault:
             suffix = f"_{sname}" if sname != "risk" else "_risk"
             cutoffs_tbl = self.risk_cutoffs.get(sname) or {}
             scorer = self.risk_scorers.get(sname)
-            for col in model_cols:
-                risk_col = f"{col}{suffix}"
-                vals = result_df[col].values
+            for model_col in model_cols:
+                risk_col = f"{model_col}{suffix}"
+                vals = result_df[model_col].values
                 if cutoffs_tbl:
                     # 校准模式：预测值 > 该模型专属 cutoff → 报警(1)。
                     # 预测失败(NaN)或该模型未校准 → NaN（明确不给判定，
                     # 不静默套用统计阈值）。
-                    rec = cutoffs_tbl.get(col)
+                    rec = cutoffs_tbl.get(model_col)
                     if rec is not None and np.isfinite(float(rec["cutoff"])):
                         c = float(rec["cutoff"])
                         result_df[risk_col] = np.where(
@@ -818,6 +1005,8 @@ class ModelVault:
                     ], dtype=int)
 
         result_df.index.name = tc
+        if col:
+            result_df.insert(0, col, entity)
         return result_df.reset_index()
 
     def feed(self, new_data: pd.DataFrame) -> None:
@@ -826,7 +1015,14 @@ class ModelVault:
         新数据首条记录须严格接续 data_table 末条记录（按 freq 步进）；
         时间断裂时抛 ``TimeGapError``（可设 ``vault.strict = False`` 降级为警告）。
         """
-        new_data = new_data.copy()
+        self._require_single_entity("feed")
+        col = self.config.get("entity_col")
+        if col:
+            if col not in new_data or new_data[col].isna().any() or new_data[col].nunique() != 1:
+                raise ValueError(f"feed() 需要单个地区的 {col!r}。")
+            if not self.data_table.empty and new_data[col].iloc[0] != self.data_table[col].iloc[0]:
+                raise ValueError(f"feed() 的地区 {col!r} 与历史数据不一致。")
+        new_data = new_data.copy().reset_index(drop=True)
         tc = self.config.get("time_col", "time")
         if tc in new_data.columns:
             new_data[tc] = pd.to_datetime(new_data[tc])
@@ -842,6 +1038,7 @@ class ModelVault:
         ``vault.fit_full()`` 全量重训。此方法保留用于兼容场景。
         """
         self._require_online("update_ts")
+        self._require_single_entity("update_ts")
         dt = self.data_table
         if dt.empty:
             raise RuntimeError("data_table 为空。")
@@ -862,18 +1059,12 @@ class ModelVault:
                 continue
             n = min(orig_size, len(dt))
             dt_slice = dt.iloc[-n:]
-            y_raw = dt_slice[inferer.target_names].values.squeeze().astype(float)
             dates = pd.to_datetime(dt_slice[tc]).values
-            if inferer.transforms is not None:
-                y_df = pd.DataFrame(
-                    {tn: y_raw for tn in inferer.target_names},
-                    index=range(len(y_raw)),
-                )
-                y_full = inferer.transforms.transform(y_df)[
-                    inferer.target_names].values.squeeze().astype(float)
-            else:
-                y_full = y_raw
-            model.fit_sequence(y_full, dates=dates)
+            transformed = inferer._apply_transforms(dt_slice)
+            y_full = transformed[inferer.target_names].to_numpy(dtype=float).reshape(-1)
+            cols = inferer.exogenous_names
+            x_full = transformed[cols].to_numpy(dtype=float) if cols else None
+            model.fit_sequence(y_full, x_full, dates=dates)
             if dates is not None and len(dates) > 0:
                 model._last_ds = pd.to_datetime(dates[-1])
 
@@ -920,7 +1111,8 @@ class ModelVault:
                  model_names: Optional[list[str]] = None,
                  cache_dir: Optional[str | Path] = None,
                  verbose: bool = True,
-                 risk=None) -> "ModelVault":
+                 risk=None,
+                 skip_on_error: bool = True) -> "ModelVault":
         """用 data_table 的 100% 数据训练最终上线模型（无留出）。
 
         vault 自带 task 档案与全量数据，因此可脱离 ForecastTask 独立执行
@@ -941,6 +1133,8 @@ class ModelVault:
         verbose : bool, default True
         risk : optional
             若提供，等价于随后调用 ``attach_risk(risk)``。
+        skip_on_error : bool, default True
+            设为 False 时任一模型失败都会抛出异常，保留原有运行区。
 
         Returns
         -------
@@ -949,6 +1143,8 @@ class ModelVault:
         """
         if not self.config:
             raise ValueError("vault 缺少 task 档案（config 为空），无法重建训练流程。")
+        if risk is not None:
+            self._require_single_entity("attach_risk")
 
         names = model_names or list(self.models.keys())
         if not names:
@@ -967,6 +1163,7 @@ class ModelVault:
             target=self.config["targets"],
             features=self.config.get("features"),
             time_col=self.config.get("time_col", "time"),
+            entity_col=self.config.get("entity_col"),
             freq=self.config.get("freq"),
             horizon=self.config.get("horizon", 3),
             lookback=self.config.get("lookback", 12),
@@ -977,7 +1174,7 @@ class ModelVault:
         full_vault = task.fit_full(list(dict.fromkeys(names)),
                                    cache_dir=cache_dir,
                                    eval_vault=None,
-                                   verbose=verbose)
+                                   verbose=verbose, skip_on_error=skip_on_error)
         # 运行区替换为全量权重
         self.models = full_vault.models
         self.bundle = full_vault.bundle
@@ -1017,11 +1214,14 @@ class ModelVault:
         评分器基线 fit 在当前 data_table 上；之后每次 ``predict()``
         自动附加 ``{model}_{name}`` 风险列。
         """
+        self._require_single_entity("attach_risk")
         from EpiAI.risk import RiskScorer
 
         risk_list: list[tuple[str, str | RiskScorer]] = []
         items = risk if isinstance(risk, list) else [risk]
         tc = self.config.get("time_col", "time")
+        if len(self.config.get("targets") or []) > 1:
+            raise ValueError("Risk scoring requires a single target")
         value_col = (self.config.get("targets") or [None])[0]
 
         for item in items:
@@ -1115,11 +1315,14 @@ class ModelVault:
             fn, tn``。cutoff 为 NaN 表示该模型无法校准（测试段无事件 /
             全事件 / 预测全 NaN），不会写入 risk_cutoffs。
         """
+        self._require_single_entity("evaluate_risk")
         if not self.test_predictions:
             raise ValueError(
                 "vault 无 compare 档案（test_predictions 为空）。"
                 "请先执行 task.compare() 建档。")
 
+        if len(self.config.get("targets") or []) > 1:
+            raise ValueError("Risk evaluation requires a single target")
         history = self._eval_threshold_history()
         target = (self.config.get("targets") or [None])[0]
         if target is None or history is None or history.empty:
@@ -1217,7 +1420,16 @@ class ModelVault:
         if self.data_table.empty:
             return None
         tc = self.config.get("time_col", "time")
-        train_end = (self.config.get("split") or {}).get("train_end")
+        split = self.config.get("split") or {}
+        train_end = split.get("train_end")
+        if split.get("type") == "EntityTimeSplit":
+            # evaluate_risk already checked the archive has one entity.
+            entity = self.data_table[self.config["entity_col"]].iloc[0]
+            train_end = next(row["train_end"] for row in split["split_map"]
+                             if row["entity"] == entity)
+        if split.get("train_ratio") is not None:
+            n = max(1, int(len(self.data_table) * split["train_ratio"]))
+            return self.data_table.iloc[:n]
         if train_end:
             return self.data_table[
                 pd.to_datetime(self.data_table[tc]) < pd.Timestamp(train_end)]
@@ -1298,6 +1510,8 @@ class ModelVault:
             }
             for name, row in self.metrics.iterrows()
         }
+        if not self.metrics_by_target.empty:
+            manifest["metrics_by_target"] = self.metrics_by_target.reset_index().to_dict("records")
         (path / "manifest.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False)
         )
@@ -1354,6 +1568,8 @@ class ModelVault:
                 models[name] = InferencePipeline.load(str(model_zip))
 
         vault = cls(models, metrics, bundle=None)
+        if manifest.get("metrics_by_target"):
+            vault.metrics_by_target = pd.DataFrame(manifest["metrics_by_target"]).set_index(["model", "target"])
         vault.phase = manifest.get("phase", "legacy")
         vault._path = path
 
@@ -1383,6 +1599,10 @@ class ModelVault:
             raw = t_path.read_bytes()
             vault._transforms_def = pickle.loads(raw) if raw else None
 
+        # Preserve identifiers such as "001" and "NA" in the CSV fallback.
+        col = vault.config.get("entity_col")
+        tc = vault.config.get("time_col", "time")
+        converters = {col: str} if col and vault.config.get("entity_is_string") else {}
         # 全量数据
         dt_path = path / "data_table.parquet"
         if dt_path.exists():
@@ -1390,13 +1610,22 @@ class ModelVault:
         else:
             csv_path = path / "data_table.csv"
             if csv_path.exists():
-                vault.data_table = pd.read_csv(csv_path)
+                vault.data_table = pd.read_csv(csv_path, converters=converters)
+        if tc in vault.data_table:
+            vault.data_table[tc] = pd.to_datetime(vault.data_table[tc])
 
         # compare 档案：测试集预测
         tp_dir = path / "test_predictions"
         if tp_dir.exists():
             for csv in sorted(tp_dir.glob("*.csv")):
-                vault.test_predictions[csv.stem] = pd.read_csv(csv)
+                keys = dict(converters)
+                if keys:
+                    keys["entity"] = str
+                table = pd.read_csv(csv, converters=keys)
+                for date_col in (tc, "time", "as_of", "first_target_time"):
+                    if date_col in table and date_col != col:
+                        table[date_col] = pd.to_datetime(table[date_col])
+                vault.test_predictions[csv.stem] = table
 
         # fit 历史 / 风险评分器
         fh = path / "fit_history.json"
@@ -1460,6 +1689,7 @@ class DeploymentRuntime(ModelVault):
         self._transforms_def = getattr(vault, "_transforms_def", None)
         self.fit_history = list(getattr(vault, "fit_history", []))
         self.test_predictions = dict(getattr(vault, "test_predictions", {}))
+        self.metrics_by_target = getattr(vault, "metrics_by_target", pd.DataFrame()).copy()
         self.risk_scorers = dict(getattr(vault, "risk_scorers", {}))
         self.risk_cutoffs = dict(getattr(vault, "risk_cutoffs", {}))
         self.strict = strict

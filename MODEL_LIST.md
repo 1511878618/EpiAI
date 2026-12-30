@@ -44,7 +44,7 @@
 
 | 算法 | 类别 | 外生变量 | 多目标 | 说明 | 注册名 |
 |------|------|---------|--------|------|--------|
-| ARIMA（statsmodels） | 自回归移动平均 | ✓ | - | statsmodels 实现的 SARIMAX | `arima` |
+| ARIMA（pmdarima） | 自回归移动平均 | ✓ | - | pmdarima 拟合模型，支持未来外生变量 | `arima` |
 | ETS | 指数平滑 | - | - | 误差–趋势–季节指数平滑 | `ets` |
 | Prophet | 时间序列分解 | ✓ | - | Facebook Prophet（季节 + 变点检测） | `prophet` |
 | Serfling | 传染病基线 | - | - | 傅里叶季节回归（专为传染病设计） | `serfling` |
@@ -55,11 +55,11 @@
 
 | 算法 | 外生变量 | 多目标 | 说明 | 注册名 |
 |------|---------|--------|------|--------|
-| Random Forest | ✓ 特征输入 | - | 随机森林回归，带 SHAP 可解释性 | `rf` |
-| XGBoost | ✓ 特征输入 | - | XGBoost 回归，带 SHAP 可解释性 | `xgb` |
-| LightGBM | ✓ 特征输入 | - | LightGBM 回归（MultiOutputRegressor） | `lgbm` |
-| SVR | ✓ 特征输入 | - | 支持向量回归（RBF 核） | `svr` |
-| Linear Regression | ✓ 特征输入 | - | 线性回归（基线） | `linearreg` |
+| Random Forest | ✓ 特征输入 | ✓ | 随机森林回归，带 SHAP 可解释性 | `rf` |
+| XGBoost | ✓ 特征输入 | ✓ | XGBoost 回归，带 SHAP 可解释性 | `xgb` |
+| LightGBM | ✓ 特征输入 | ✓ | LightGBM 回归（MultiOutputRegressor） | `lgbm` |
+| SVR | ✓ 特征输入 | ✓ | 支持向量回归（RBF 核） | `svr` |
+| Linear Regression | ✓ 特征输入 | ✓ | 线性回归（基线） | `linearreg` |
 
 > 窗口模型的设计即接受多特征输入（lookback × 特征数），因此天然支持外生变量。
 
@@ -67,23 +67,33 @@
 
 | 算法 | 外生变量 | 多目标 | 说明 | 注册名 |
 |------|---------|--------|------|--------|
-| MLP | ✓ 特征输入 | - | 多层感知机 | `mlp` |
-| LSTM | ✓ 特征输入 | - | 长短期记忆网络 | `lstm` |
-| CNN | ✓ 特征输入 | - | 1D 卷积神经网络 | `cnn` |
-| CNN–LSTM | ✓ 特征输入 | - | CNN 特征 + LSTM 时序 | `cnn-lstm` |
-| TCN | ✓ 特征输入 | - | 时序卷积网络（TCN） | `tcn` |
-| Transformer | ✓ 特征输入 | - | Transformer Encoder 架构 | `transformer` |
-| ResNet | ✓ 特征输入 | - | 残差网络（1D） | `resnet` |
-| TimesNet | ✓ 特征输入 | - | 多周期时序分解网络 | `timesnet` |
-| DLinear | ✓ 特征输入 | - | 序列分解线性模型 | `dlinear` |
-| Autoformer | ✓ 特征输入 | - | 自相关机制时序模型 | `autoformer` |
+| MLP | ✓ 特征输入 | ✓ | 多层感知机 | `mlp` |
+| LSTM | ✓ 特征输入 | ✓ | 长短期记忆网络 | `lstm` |
+| CNN | ✓ 特征输入 | ✓ | 1D 卷积神经网络 | `cnn` |
+| CNN–LSTM | ✓ 特征输入 | ✓ | CNN 特征 + LSTM 时序 | `cnn-lstm` |
+| TCN | ✓ 特征输入 | ✓ | 时序卷积网络（TCN） | `tcn` |
+| Transformer | ✓ 特征输入 | ✓ | Transformer Encoder 架构 | `transformer` |
+| ResNet | ✓ 特征输入 | ✓ | 残差网络（1D） | `resnet` |
+| TimesNet | ✓ 特征输入 | ✓ | 多周期时序分解网络 | `timesnet` |
+| DLinear | ✓ 特征输入 | ✓ | 序列分解线性模型 | `dlinear` |
+| Autoformer | ✓ 特征输入 | ✓ | 自相关机制时序模型 | `autoformer` |
 
 ---
 
-**表格说明：**
+## 4. 时间序列基础模型（TSFM）
 
-- **外生变量** ✓ = 该模型支持外部特征输入（如气象、人口等辅助变量）
-- **多目标** ✓ = 该模型支持同时预测多个疾病/指标（当前全部为单目标）
-- 窗口模型（sklearn/torch）天然接受多维特征输入，此处不再逐一标注
+| 系列 | 注册名 | 外生变量 | 多目标 |
+|---|---|---|---|
+| Chronos T5 | `chronos_21m`、`chronos_48m`、`chronos_205m` | 无 | 无 |
+| TimesFM v1 | `timesfm_200m` | 无 | 无 |
+| TimeMoE | `timemoe_50m`、`timemoe_200m` | 无 | 无 |
+| Moirai 1.0 | `moirai_14m`、`moirai_91m`、`moirai_314m` | 历史和已知未来 | 支持 |
 
-**总数：53 个模型**（TS 模型 39 个 + 机器学习 5 个 + 深度学习 10 个）
+## 怎样阅读能力表
+
+- 统计模型每次预测一个目标。使用外生变量拟合后，预测时应传入对应的未来值。未来实测气象只能在实际已知时使用。
+- 窗口模型可以使用多列历史。多个输出目标与多个预测步是不同维度。0.7.1 起 DLinear 也支持多个目标。多目标评估请查看 `vault.metrics_by_target`。
+- TSFM 通过 `predict` 直接推理，见 [TSFM 指南](docs/guides/tsfm.md)。Moirai 的已知未来输入须同时包含历史段。
+- 注册名是否可见与扩展包有关，后端、权重和数据条件仍需单独检查。`list_models` 的 `exogenous`、`target_dim` 过滤器适用于 `ts` 和 `tsfm`。
+
+**共 63 个注册名**，含 39 个统计、5 个机器学习、10 个深度学习及 9 个基础模型规格。统计类包含 33 个需额外安装 StatsForecast 的注册名。

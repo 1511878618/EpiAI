@@ -7,7 +7,6 @@ Every strategy returns a ``SplitResult`` containing the row indices
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -24,11 +23,9 @@ from .container import SplitResult, TimeSeriesData
 class TimeSplit(SplitStrategy):
     """Split chronologically by time.
 
-    The three simplest patterns:
-
-    * Cutoff mode (default) — one cutoff time separates **train / val**,
-      a second separates **val / test**.
-    * Ratio mode — split the total time span by proportions.
+    In a panel, ratio boundaries fall on distinct timestamps shared by
+    all entities. A single cutoff reserves the remainder for validation.
+    For no validation, set val_ratio=0 or val_end=train_end.
 
     Parameters
     ----------
@@ -38,12 +35,12 @@ class TimeSplit(SplitStrategy):
     val_end : str or pd.Timestamp or None, optional
         End of validation period (exclusive).  Rows with
         ``train_end <= time < val_end`` go to validation.
-        When *None*, all remaining rows go to test.
+        When *None*, all remaining rows go to validation.
     train_ratio : float or None, optional
-        Fraction of rows to use for training (alternative to ``train_end``).
+        Fraction of time points to use for training (alternative to ``train_end``).
         Ignored when ``train_end`` is set.
     val_ratio : float or None, optional
-        Fraction of rows to use for validation (alternative to ``val_end``).
+        Fraction of time points to use for validation (alternative to ``val_end``).
         Ignored when ``val_end`` is set.
     """
 
@@ -63,22 +60,35 @@ class TimeSplit(SplitStrategy):
         df = data.df
         n = len(df)
 
-        # ── Ratio mode: integer-index based ─────────────────────────
-        if self.train_ratio is not None:
-            n_train = max(1, int(n * self.train_ratio))
-            if self.val_ratio is not None:
-                n_val = max(0, int(n * self.val_ratio))
-                n_test = n - n_train - n_val
+        if self.train_end is None and self.train_ratio is not None:
+            if self.val_end is not None:
+                raise ValueError("val_end requires train_end.")
+            if not 0 < self.train_ratio <= 1:
+                raise ValueError("train_ratio must be in (0, 1].")
+            if self.train_ratio == 1:
+                return NoSplit().split(data)
+            if self.val_ratio is not None and not 0 <= self.val_ratio <= 1 - self.train_ratio + 1e-12:
+                raise ValueError("val_ratio must be nonnegative and train_ratio + val_ratio <= 1.")
+
+            # The sorted data can have a different entity count at each date.
+            # Compute both boundaries on the shared calendar before selecting rows.
+            panel = data.entity_col is not None
+            positions = (pd.factorize(df[data.time_col])[0] if panel else np.arange(n))
+            periods = positions[-1] + 1 if n else 0
+            start = max(1, int(periods * self.train_ratio + (1e-12 if panel else 0)))
+            if self.val_ratio is None:
+                end = periods
+            elif self.val_ratio == 0:
+                end = start
+            elif panel:
+                end = max(start, int(periods * (self.train_ratio + self.val_ratio) + 1e-12))
             else:
-                n_val = n - n_train
-                n_test = 0
-            train_idx = np.arange(0, n_train)
-            val_idx = np.arange(n_train, n_train + n_val)
-            test_idx = np.arange(n_train + n_val, n) if n_test > 0 else np.array([], dtype=int)
+                # Preserve the historical rounding rule for a single series.
+                end = start + int(periods * self.val_ratio)
             return SplitResult(
-                train_idx=train_idx,
-                val_idx=val_idx,
-                test_idx=test_idx,
+                train_idx=np.flatnonzero(positions < start),
+                val_idx=np.flatnonzero((positions >= start) & (positions < end)),
+                test_idx=np.flatnonzero(positions >= end),
             )
 
         # ── Date mode: time-threshold based ─────────────────────────
@@ -93,6 +103,8 @@ class TimeSplit(SplitStrategy):
 
         if self.val_end is not None:
             val_end = pd.Timestamp(self.val_end)
+            if val_end < train_end:
+                raise ValueError("val_end cannot be earlier than train_end.")
             val_mask = (time >= train_end) & (time < val_end)
             test_mask = time >= val_end
         else:
@@ -145,6 +157,9 @@ class EntitySplit(SplitStrategy):
             )
 
         col = data.entity_col
+        assigned = [*self.train_entities, *self.val_entities, *self.test_entities]
+        if len(set(assigned)) != len(assigned):
+            raise ValueError("Entities must be assigned to only one split.")
         train_idx = np.where(data.df[col].isin(self.train_entities))[0]
         val_idx = np.where(data.df[col].isin(self.val_entities))[0]
         test_idx = np.where(data.df[col].isin(self.test_entities))[0]
@@ -197,9 +212,21 @@ class EntityTimeSplit(SplitStrategy):
 
         train_idx, val_idx, test_idx = [], [], []
 
+        omitted = [key for key in df[entity_col].unique() if key not in self.split_map]
+        if omitted:
+            raise ValueError(
+                f"Missing split dates for entities {omitted[:10]}. "
+                "Select a subset with select_entities() before splitting."
+            )
         for entity, (train_end, val_end) in self.split_map.items():
+            if pd.isna(train_end) or pd.isna(val_end):
+                raise ValueError(f"Missing split boundary for entity {entity!r}.")
             mask = df[entity_col] == entity
-            entity_time = df.loc[mask, time_col]
+            if not mask.any():
+                raise ValueError(f"Unknown entity: {entity!r}")
+            if val_end < train_end:
+                raise ValueError(f"val_end precedes train_end for entity {entity!r}.")
+            entity_time = df[time_col]
 
             train_mask = mask & (entity_time < train_end)
             val_mask = mask & (entity_time >= train_end) & (entity_time < val_end)
@@ -210,9 +237,9 @@ class EntityTimeSplit(SplitStrategy):
             test_idx.extend(np.where(test_mask)[0])
 
         return SplitResult(
-            train_idx=np.array(sorted(train_idx)),
-            val_idx=np.array(sorted(val_idx)),
-            test_idx=np.array(sorted(test_idx)),
+            train_idx=np.array(sorted(train_idx), dtype=int),
+            val_idx=np.array(sorted(val_idx), dtype=int),
+            test_idx=np.array(sorted(test_idx), dtype=int),
         )
 
 
@@ -250,10 +277,15 @@ class CustomIndexSplit(SplitStrategy):
         ]:
             if len(idx) == 0:
                 continue
+            if idx.ndim != 1 or not np.issubdtype(idx.dtype, np.integer):
+                raise ValueError(f"{name}_idx must be a vector of integer positions.")
             if idx.min() < 0 or idx.max() >= n:
                 raise ValueError(
                     f"{name}_idx has values outside [0, {n - 1}]"
                 )
+        rows = np.concatenate([self.train_idx, self.val_idx, self.test_idx])
+        if len(rows) != len(np.unique(rows)):
+            raise ValueError("A row cannot be repeated within or across splits.")
         return SplitResult(
             train_idx=self.train_idx,
             val_idx=self.val_idx,
@@ -314,47 +346,26 @@ class CrossValidationSplit(SplitStrategy):
         self.train_len = train_len
 
     def split(self, data: TimeSeriesData) -> SplitResult:
-        n = len(data.df)
-        val_horizon = self.val_horizon or (n // (self.n_splits + 1))
-        train_len = self.train_len or (n - self.n_splits * val_horizon)
-
-        # Only return the *first* fold as the primary split;
-        # call .folds() to iterate over all of them.
-        val_start = train_len
-        val_end = val_start + val_horizon
-        train_idx = np.arange(0, train_len)
-        val_idx = np.arange(val_start, min(val_end, n))
-        test_idx = np.array([], dtype=int)
-
-        return SplitResult(
-            train_idx=train_idx,
-            val_idx=val_idx,
-            test_idx=test_idx,
-        )
+        return next(self.folds(data))
 
     def folds(self, data: TimeSeriesData):
-        """Generator yielding one ``SplitResult`` per fold."""
-        n = len(data.df)
-        val_horizon = self.val_horizon or (n // (self.n_splits + 1))
-        train_len = self.train_len or (n - self.n_splits * val_horizon)
-
+        """Yield splits in calendar steps, keeping simultaneous rows together."""
+        positions = (pd.factorize(data.df[data.time_col])[0]
+                     if data.entity_col is not None else np.arange(len(data.df)))
+        n = positions[-1] + 1 if len(positions) else 0
+        if self.n_splits < 1:
+            raise ValueError("n_splits must be positive.")
+        horizon = self.val_horizon if self.val_horizon is not None else n // (self.n_splits + 1)
+        train_len = self.train_len if self.train_len is not None else n - self.n_splits * horizon
+        if train_len < 1 or horizon < 1 or train_len + self.n_splits * horizon > n:
+            raise ValueError("The requested folds do not fit the available time points.")
         for fold in range(self.n_splits):
-            val_start = train_len + fold * val_horizon
-            val_end = val_start + val_horizon
-
-            if self.expanding:
-                t_start = 0
-            else:
-                t_start = fold * val_horizon
-
-            train_idx = np.arange(t_start, val_start)
-            val_idx = np.arange(val_start, min(val_end, n))
-            test_idx = np.array([], dtype=int)
-
+            start = 0 if self.expanding else fold * horizon
+            boundary = train_len + fold * horizon
             yield SplitResult(
-                train_idx=train_idx,
-                val_idx=val_idx,
-                test_idx=test_idx,
+                train_idx=np.flatnonzero((positions >= start) & (positions < boundary)),
+                val_idx=np.flatnonzero((positions >= boundary) & (positions < boundary + horizon)),
+                test_idx=np.array([], dtype=int),
             )
 
 

@@ -1,0 +1,21 @@
+# 在教程根目录执行 python -m pip install -r requirements.txt
+# 基础环境中只有第 05 课的可选 TCN 使用 PyTorch。高级和 TSFM 环境另见 README。
+./packages/epiai-0.9.0-py3-none-any.whl
+numpy>=1.26,<3
+pandas>=2.2,<3
+scipy>=1.13,<2
+scikit-learn>=1.5,<1.9
+matplotlib>=3.9,<4
+pyarrow>=17
+xgboost-cpu==3.2.0 ; sys_platform == "linux" and platform_machine == "x86_64"
+xgboost==3.2.0 ; sys_platform != "linux" or platform_machine != "x86_64"
+jupyterlab>=4.2,<5
+ipykernel>=6.29,<8
+fastapi>=0.115,<1
+pydantic>=2,<3
+uvicorn>=0.30,<1
+httpx>=0.27,<0.29
+tqdm>=4.65
+
+# D01 数据构建篇的 Excel 模板
+openpyxl>=3.1.5,<4

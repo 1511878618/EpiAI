@@ -1,5 +1,6 @@
 """Phase 7: Full integration — all three paradigms end-to-end."""
 import sys, os
+from io import StringIO
 src = os.path.join(os.path.dirname(__file__), "..", "src")
 sys.path.insert(0, src)
 
@@ -24,6 +25,17 @@ print(f"  ts:      {list_models('ts')}")
 # ═══════════════════════════════════════════════════════════════════
 # Test 1: Pipeline — multi-entity, full transforms
 # ═══════════════════════════════════════════════════════════════════
+def sample_csv(areas=("上海", "北京", "广州")):
+    rng = np.random.default_rng(12)
+    months = pd.date_range("2004-01-01", periods=204, freq="MS")
+    frame = pd.concat([pd.DataFrame({
+        "province": area, "Year/Month": months, "登革热": rng.poisson(4+j, len(months)),
+        "乙脑": rng.poisson(2, len(months)), "t2m_mean": rng.normal(size=len(months)),
+        "tcc_mean": rng.uniform(size=len(months)),
+    }) for j, area in enumerate(areas)], ignore_index=True)
+    return StringIO(frame.to_csv(index=False))
+
+
 pipeline = ForecastPipeline(
     loader=CsvLoader(
         time_col="Year/Month",
@@ -41,7 +53,7 @@ pipeline = ForecastPipeline(
     window=SlidingWindow(lookback=12, horizon=3),
 )
 
-bundle = pipeline.run("/home/xutingfeng/infective_disease/EpiAI-dev/data/China_vector_climate.csv")
+bundle = pipeline.run(sample_csv())
 
 # Verify bundle completeness
 assert bundle.train_x.shape == (bundle.n_train, 12, 8)
@@ -55,9 +67,9 @@ assert set(bundle.feature_names) == {
 print("✅ Test 1: Pipeline with full transforms OK")
 
 # ═══════════════════════════════════════════════════════════════════
-# Test 2: Sklearn — all 6 models
+# Test 2: Sklearn — RF / LinearReg / SVR
 # ═══════════════════════════════════════════════════════════════════
-for name in ["RF", "GLM", "SVR"]:
+for name in ["RF", "linearreg", "SVR"]:
     model = get(name)(
         input_dim=bundle.n_features, lookback=12, horizon=3, target_dim=1,
         **({"rf_params": {"n_estimators": 30, "max_depth": 4}} if name == "RF"
@@ -80,7 +92,14 @@ for name, extra in [("ETS", {"seasonal_periods": 6, "seasonal": "add"})]:
         input_dim=bundle.n_features, lookback=12, horizon=3, target_dim=1,
         **extra,
     )
-    r = EpiAITrainer(model=model, verbose=False).fit(bundle)
+    try:
+        EpiAITrainer(model=model, verbose=False).fit(bundle)
+    except ValueError as exc:
+        assert "single entity" in str(exc)
+    else:
+        raise AssertionError("ETS must reject a mixed panel")
+    single = pipeline.run(sample_csv(("上海",)))
+    r = EpiAITrainer(model=model, verbose=False).fit(single)
     assert isinstance(r, TrainResult)
     assert r.predictions.shape[0] > 0
     print(f"  ✅ {name:5s} → preds={r.predictions.shape}  MAE={r.metrics['MAE'].iloc[0]:.3f}")
@@ -91,7 +110,7 @@ print("✅ Test 3: TS models OK")
 # Test 4: Quick pipeline
 # ═══════════════════════════════════════════════════════════════════
 bq = ForecastPipeline.quick(
-    path="/home/xutingfeng/infective_disease/EpiAI-dev/data/China_vector_climate.csv",
+    path=sample_csv(),
     time_col="Year/Month",
     target_cols="登革热",
     feature_cols=["t2m_mean"],
@@ -115,10 +134,9 @@ pipe5 = ForecastPipeline(
     transforms=Compose([StandardScaler()]),
     window=SlidingWindow(lookback=6, horizon=2),
 )
-b5 = pipe5.run("/home/xutingfeng/infective_disease/EpiAI-dev/data/China_vector_climate.csv")
-assert b5.n_train > 0
-assert b5.n_val > 0
-assert b5.n_test > 0
+b5 = pipe5.run(sample_csv(("上海", "北京")))
+for idx, count in [(b5.train_index, 72-6-2+1), (b5.val_index, 60-2+1), (b5.test_index, 72-2+1)]:
+    assert idx.groupby("entity").size().to_dict() == {"上海": count, "北京": count}
 print(f"✅ Test 5: EntityTimeSplit → train={b5.n_train} val={b5.n_val} test={b5.n_test}")
 
 # ═══════════════════════════════════════════════════════════════════
@@ -153,7 +171,7 @@ p8 = ForecastPipeline(
     transforms=Compose([StandardScaler()]),
     window=None,
 )
-b8 = p8.run("/home/xutingfeng/infective_disease/EpiAI-dev/data/China_vector_climate.csv")
+b8 = p8.run(sample_csv())
 assert b8.train_x.ndim == 3  # (N, 1, D) dummy
 assert b8.train_df is not None
 print(f"✅ Test 8: No-window → {b8}")

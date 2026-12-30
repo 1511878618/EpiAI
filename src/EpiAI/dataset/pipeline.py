@@ -29,8 +29,11 @@ import pandas as pd
 
 from .base import Compose, SplitStrategy, Transform
 from .container import SplitResult, TimeSeriesData
-from .loaders import DataLoader
-from .transforms import SlidingWindow, WindowArrays
+from .loaders import DataLoader, _loader_for
+from .transforms import (
+    BoxCoxTransform, FeatureLag, Log1pTransform, RobustScaler,
+    SlidingWindow, StandardScaler, WindowArrays,
+)
 
 
 # ============================================================================
@@ -109,6 +112,47 @@ class PipelineBundle:
     val_df: Optional[pd.DataFrame] = None
     test_df: Optional[pd.DataFrame] = None
 
+    train_index: pd.DataFrame = field(default_factory=pd.DataFrame)
+    val_index: pd.DataFrame = field(default_factory=pd.DataFrame)
+    test_index: pd.DataFrame = field(default_factory=pd.DataFrame)
+    ahead: int = 0
+    stride: int = 1
+
+    @property
+    def entity_col(self) -> Optional[str]:
+        return self.data.entity_col
+
+    @property
+    def time_col(self) -> str:
+        return self.data.time_col
+
+    def evaluation_windows(self, coverage: str = "full", split: str = "test"):
+        """Return (x, y, index) for a split.
+
+        "full" returns stored windows with a complete target horizon.
+        "first_step" covers all eligible first targets, even when fewer
+        than horizon observations remain. Its y has shape (N, 1, T) and
+        follows the order of the corresponding split DataFrame.
+        """
+        if split not in ("train", "val", "test"):
+            raise ValueError("split must be train, val or test.")
+        if coverage not in ("full", "first_step"):
+            raise ValueError("coverage must be full or first_step.")
+        if "first_target_time" not in self.train_index:
+            raise ValueError("Evaluation requires a pipeline with SlidingWindow.")
+        if coverage == "full" and getattr(self, f"{split}_x") is not None:
+            return (getattr(self, f"{split}_x"), getattr(self, f"{split}_y"),
+                    getattr(self, f"{split}_index"))
+        window = SlidingWindow(
+            lookback=self.lookback, horizon=1 if coverage == "first_step" else self.horizon,
+            ahead=self.ahead, stride=self.stride,
+        )
+        result = _window_split(
+            window, self.data, self.feature_names, split,
+            self.train_df, self.val_df, self.test_df, in_frame_order=True,
+        )
+        return result.x, result.y, result.index
+
     # ── Utility methods for TimeSeries (ARIMA/ETS) models ──────────
 
     def get_y_series(self, split: str = "train") -> np.ndarray:
@@ -164,7 +208,7 @@ class PipelineBundle:
 
     @property
     def n_val(self) -> int:
-        return len(self.val_x)
+        return len(self.val_x) if self.val_x is not None else 0
 
     @property
     def n_test(self) -> int:
@@ -172,19 +216,19 @@ class PipelineBundle:
 
     @property
     def lookback(self) -> int:
-        return self.train_x.shape[1] if len(self.train_x) > 0 else 0
+        return self.train_x.shape[1] if self.train_x.ndim > 1 else 0
 
     @property
     def horizon(self) -> int:
-        return self.train_y.shape[1] if len(self.train_y) > 0 else 0
+        return self.train_y.shape[1] if self.train_y.ndim > 1 else 0
 
     @property
     def n_features(self) -> int:
-        return self.train_x.shape[2] if len(self.train_x) > 0 else 0
+        return self.train_x.shape[2] if self.train_x.ndim > 2 else 0
 
     @property
     def n_targets(self) -> int:
-        return self.train_y.shape[2] if len(self.train_y) > 0 else 0
+        return self.train_y.shape[2] if self.train_y.ndim > 2 else 0
 
     def __repr__(self) -> str:
         return (
@@ -234,59 +278,50 @@ class ForecastPipeline:
 
     # ── Primary entry point ──────────────────────────────────────────
 
-    def run(self, path: str) -> PipelineBundle:
-        """Load, split, transform, and window the data."""
-        data = self.loader.load(path)
+    def run(self, path) -> PipelineBundle:
+        """Run on a file, a DataFrame or previously loaded TimeSeriesData."""
+        data = path if isinstance(path, TimeSeriesData) else self.loader.load(path)
         split = self.split_strategy.split(data)
 
         # ---- 1. Extract split DataFrames ----
+        if len(split.train_idx) == 0:
+            raise ValueError("No training observations. Check the split dates and entities.")
         train_df = data.df.iloc[split.train_idx].copy()
         val_df = data.df.iloc[split.val_idx].copy() if len(split.val_idx) > 0 else None
         test_df = data.df.iloc[split.test_idx].copy() if len(split.test_idx) > 0 else None
 
         # ---- 2. Fit transforms on train, apply to all ----
         if self.transforms is not None:
-            original_feature_cols = set(data.feature_cols)
-            original_all_cols = set(data.df.columns)
+            has_lags = _configure_transforms(self.transforms, data.entity_col)
+            self.transforms.fit(train_df, target_cols=data.target_cols,
+                                feature_cols=data.feature_cols)
 
-            self.transforms.fit(
-                train_df,
-                target_cols=data.target_cols,
-                feature_cols=data.feature_cols,
-            )
-            train_df = self.transforms.transform(train_df)
-            if val_df is not None:
-                val_df = self.transforms.transform(val_df)
-            if test_df is not None:
-                test_df = self.transforms.transform(test_df)
+            def transform(frame, history=()):
+                if frame is None:
+                    return None
+                source = frame
+                if history and has_lags:
+                    source = pd.concat([*history, frame]).sort_index()
+                output = self.transforms.transform(source)
+                # Preserve row keys for window construction even if a
+                # transform drops columns (SelectColumns, DateFeatures).
+                if history and has_lags:
+                    output = output.loc[output.index.isin(frame.index)]
+                output = output.copy()
+                for col in (data.entity_col, data.time_col):
+                    if col is not None:
+                        output[col] = frame.loc[output.index, col]
+                return output
 
-            # Resolve actual feature columns after transforms:
-            #   original feature cols that still exist
-            #   + any NEW numeric columns added by transforms
-            #   - time / entity / target columns
-            #   Exception: if a column is both feature AND target (autoregressive),
-            #   it stays as a feature — past target values are valid input.
-            _exclude = set(data.target_cols)
-            if data.time_col in train_df.columns:
-                _exclude.add(data.time_col)
-            if data.entity_col and data.entity_col in train_df.columns:
-                _exclude.add(data.entity_col)
-            # Don't exclude columns that were explicitly requested as features
-            # even if they're also targets (autoregressive overlap).
-            _exclude -= set(data.feature_cols or [])
+            test_df = transform(test_df, [train_df, val_df])
+            val_df = transform(val_df, [train_df])
+            train_df = transform(train_df)
 
-            current_numeric = set(
-                train_df.select_dtypes(include=[np.number]).columns
-            )
-            resolved_feature_cols = [
-                c for c in train_df.columns
-                if c in current_numeric
-                and c not in _exclude
-                and (
-                    c in original_feature_cols       # kept from original
-                    or c not in original_all_cols     # new column from a transform
-                )
-            ]
+            # Respect the declared feature order. Only newly generated numeric
+            # columns may be added; unused fields are never inferred as inputs.
+            numeric = train_df.select_dtypes(include=[np.number]).columns
+            resolved_feature_cols = [c for c in data.feature_cols if c in numeric]
+            resolved_feature_cols.extend(c for c in numeric if c not in data.df.columns)
         else:
             resolved_feature_cols = data.feature_cols
 
@@ -303,60 +338,13 @@ class ForecastPipeline:
                 transforms=self.transforms,
             )
 
-        train_w = self.window.apply(
-            train_df, target_cols=data.target_cols,
-            feature_cols=resolved_feature_cols,
-            entity_col=data.entity_col,
-        )
+        def make_windows(name):
+            return _window_split(self.window, data, resolved_feature_cols, name,
+                                 train_df, val_df, test_df)
 
-        # Val/test windows: prepend context from previous split(s).
-        # Context must be at least (lookback + horizon - 1) so that
-        # the first horizon step (index 0) covers ALL test/val rows.
-        context_len = max(self.window.lookback + self.window.horizon - 1, 1)
-
-        if val_df is not None:
-            _val_ctx = train_df.iloc[-context_len:] if len(train_df) >= context_len else train_df
-            val_w = self.window.apply(
-                pd.concat([_val_ctx, val_df]),
-                target_cols=data.target_cols,
-                feature_cols=resolved_feature_cols,
-                entity_col=data.entity_col,
-            )
-            # Trim windows whose first horizon step lands in the context
-            # (not in the actual val_df), so test_y[:,0,:] aligns to val_df[0].
-            _trim = context_len - self.window.lookback
-            if _trim > 0 and val_w.x.shape[0] > _trim:
-                val_w = WindowArrays(
-                    x=val_w.x[_trim:], y=val_w.y[_trim:],
-                    feature_names=val_w.feature_names,
-                    target_names=val_w.target_names,
-                )
-        else:
-            val_w = WindowArrays(
-                x=np.empty((0, train_w.x.shape[1], train_w.x.shape[2])),
-                y=np.empty((0, train_w.y.shape[1], train_w.y.shape[2])),
-                feature_names=train_w.feature_names,
-                target_names=train_w.target_names,
-            )
-
-        if test_df is not None:
-            _prev_for_test = train_df if val_df is None else pd.concat([train_df, val_df])
-            _test_ctx = _prev_for_test.iloc[-context_len:] if len(_prev_for_test) >= context_len else _prev_for_test
-            test_w = self.window.apply(
-                pd.concat([_test_ctx, test_df]),
-                target_cols=data.target_cols,
-                feature_cols=resolved_feature_cols,
-                entity_col=data.entity_col,
-            )
-            _trim = context_len - self.window.lookback
-            if _trim > 0 and test_w.x.shape[0] > _trim:
-                test_w = WindowArrays(
-                    x=test_w.x[_trim:], y=test_w.y[_trim:],
-                    feature_names=test_w.feature_names,
-                    target_names=test_w.target_names,
-                )
-        else:
-            test_w = None
+        train_w = make_windows("train")
+        val_w = make_windows("val")
+        test_w = make_windows("test") if test_df is not None else None
 
         return PipelineBundle(
             data=data,
@@ -370,6 +358,12 @@ class ForecastPipeline:
             feature_names=train_w.feature_names,
             target_names=train_w.target_names,
             transforms=self.transforms,
+            train_index=train_w.index,
+            val_index=val_w.index,
+            test_index=test_w.index if test_w is not None else train_w.index.iloc[:0].copy(),
+            ahead=self.window.ahead,
+            stride=self.window.stride,
+            freq=data.metadata.get("freq"),
             train_df=train_df,
             val_df=val_df,
             test_df=test_df,
@@ -380,7 +374,7 @@ class ForecastPipeline:
     @classmethod
     def quick(
         cls,
-        path: str,
+        path,
         time_col: str,
         target_cols,
         feature_cols,
@@ -390,13 +384,17 @@ class ForecastPipeline:
         train_ratio: float = 0.7,
         val_ratio: float = 0.15,
         normalize: bool = True,
+        *,
+        ahead: int = 0,
+        stride: int = 1,
+        freq: Optional[str] = None,
     ) -> PipelineBundle:
         """Quick-start pipeline with sensible defaults.
 
         Parameters
         ----------
-        path : str
-            Path to CSV file.
+        path : str, pathlib.Path or DataFrame
+            CSV, Feather, Parquet or an in-memory table.
         time_col : str
             Time column name.
         target_cols : list of str
@@ -415,14 +413,18 @@ class ForecastPipeline:
             Fraction for validation.
         normalize : bool
             Whether to apply StandardScaler.
+        ahead : int
+            Number of observations to skip between input and first target.
+        stride : int
+            Spacing of consecutive origins within each entity and split.
+        freq : str or None
+            Check the calendar of each series against this pandas frequency.
 
         Returns
         -------
         PipelineBundle
         """
-        from .loaders import CsvLoader
         from .splits import TimeSplit
-        from .transforms import StandardScaler
 
         # Normalize str → list
         if isinstance(target_cols, str):
@@ -435,15 +437,15 @@ class ForecastPipeline:
             transforms = Compose(transforms)
 
         pipeline = cls(
-            loader=CsvLoader(
-                time_col=time_col,
+            loader=_loader_for(
+                path, freq=freq, time_col=time_col,
                 target_cols=target_cols,
                 feature_cols=feature_cols,
                 entity_col=entity_col,
             ),
             split=TimeSplit(train_ratio=train_ratio, val_ratio=val_ratio),
             transforms=transforms,
-            window=SlidingWindow(lookback=lookback, horizon=horizon),
+            window=SlidingWindow(lookback=lookback, horizon=horizon, ahead=ahead, stride=stride),
         )
         return pipeline.run(path)
 
@@ -451,6 +453,38 @@ class ForecastPipeline:
 # ============================================================================
 # Internal helpers
 # ============================================================================
+
+def _configure_transforms(transform, entity_col) -> bool:
+    """Protect numeric entity IDs and bind lag operations to the panel key."""
+    if isinstance(transform, Compose):
+        stages = [_configure_transforms(stage, entity_col) for stage in transform.transforms]
+        return any(stages)
+    if isinstance(transform, (FeatureLag, StandardScaler, RobustScaler, Log1pTransform, BoxCoxTransform)):
+        transform._entity_col = entity_col
+    if isinstance(transform, FeatureLag):
+        if entity_col and transform.entity_col not in (None, entity_col):
+            raise ValueError("FeatureLag must use the pipeline entity column.")
+        return True
+    return False
+
+
+def _window_split(
+    window, data, features, split, train_df, val_df, test_df, *, in_frame_order=False,
+) -> WindowArrays:
+    current = {"train": train_df, "val": val_df, "test": test_df}[split]
+    history = None
+    if current is None:
+        current = train_df.iloc[:0]
+    elif split != "train":
+        history = train_df
+        if split == "test" and val_df is not None:
+            history = pd.concat([train_df, val_df])
+    return window.apply(
+        current, target_cols=data.target_cols, feature_cols=features,
+        time_col=data.time_col, entity_col=data.entity_col, history=history,
+        in_frame_order=in_frame_order,
+    )
+
 
 def _bundle_from_dfs(
     data: TimeSeriesData,
@@ -484,6 +518,7 @@ def _bundle_from_dfs(
         feature_names=feat,
         target_names=tgt,
         transforms=transforms,
+        freq=data.metadata.get("freq"),
         train_df=train_df,
         val_df=val_df,
         test_df=test_df,

@@ -350,7 +350,7 @@ Window     | LSTM  CNN  CNN-LSTM  MLP  ResNet  TCN
 | 项 | 说明 |
 |----|------|
 | 类 | `DLinearForecaster` |
-| 结构 | `SeriesDecomp → 两个 Linear 共享权重 → 相加 → mean` |
+| 结构 | `SeriesDecomp → 两分支共享 Linear → 相加 → 单目标取通道均值，多目标保留各目标输出` |
 | 默认参数 | `kernel_size=3` |
 
 **注：** 不算深度学习，只是一个线性层 + 序列分解。无 activation/norm/dropout。

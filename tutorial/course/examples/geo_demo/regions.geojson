@@ -1,0 +1,22 @@
+{
+  "type": "FeatureCollection",
+  "epiai_demo": true,
+  "description": "Synthetic tiles in fictional local coordinates. Not geographic boundaries. For joining region codes and teaching color scales only.",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"region_id": "310000", "name": "上海"},
+      "geometry": {"type": "Polygon", "coordinates": [[[3.1,3.2],[5.1,3.2],[5.1,5.2],[3.1,5.2],[3.1,3.2]]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"region_id": "330000", "name": "浙江"},
+      "geometry": {"type": "Polygon", "coordinates": [[[2.1,1.1],[4.1,1.1],[4.1,3.1],[2.1,3.1],[2.1,1.1]]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"region_id": "440000", "name": "广东"},
+      "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,2],[0,0]]]}
+    }
+  ]
+}

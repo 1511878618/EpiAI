@@ -1,0 +1,4 @@
+﻿region_id,start,end,months,duplicate_keys,missing,zero_months,cases_sum,train_months,val_months,test_months,val_start,test_start,status
+310000,2013-04-01,2020-12-01,93,0,0,14,233,55,19,19,2017-11-01,2019-06-01,PASS
+330000,2013-04-01,2020-12-01,93,0,0,9,443,55,19,19,2017-11-01,2019-06-01,PASS
+440000,2013-04-01,2020-12-01,93,0,0,6,672,55,19,19,2017-11-01,2019-06-01,PASS

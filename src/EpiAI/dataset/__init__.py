@@ -6,7 +6,7 @@ EpiAI Dataset Module
     DatasetConfig, MultiTargetCityDatasetBuilder, ForecastDataModule, ...
 
 **New pipeline** (pandas/numpy only):
-    CsvLoader, FeatherLoader, TensorLoader, TimeSplit, EntitySplit,
+    CsvLoader, DataFrameLoader, FeatherLoader, ParquetLoader, TensorLoader, TimeSplit, EntitySplit,
     EntityTimeSplit, StandardScaler, RobustScaler, Log1pTransform,
     SlidingWindow, ForecastPipeline, ...
 
@@ -30,8 +30,8 @@ from __future__ import annotations
 # ============================================================================
 
 from .base import Compose, DataLoader, SplitStrategy, Transform
-from .container import SplitResult, TimeSeriesData, WindowBundle
-from .loaders import CsvLoader, FeatherLoader, TensorLoader, load_data
+from .container import SplitResult, TimeSeriesData, WindowBundle, validate_panel
+from .loaders import CsvLoader, DataFrameLoader, FeatherLoader, ParquetLoader, TensorLoader, load_data
 from .splits import (
     CrossValidationSplit,
     CustomIndexSplit,
@@ -130,6 +130,9 @@ __all__ = [
     "Transform",
     "Compose",
     "CsvLoader",
+    "DataFrameLoader",
+    "ParquetLoader",
+    "validate_panel",
     "FeatherLoader",
     "TensorLoader",
     "load_data",

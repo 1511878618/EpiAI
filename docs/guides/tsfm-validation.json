@@ -1,0 +1,229 @@
+{
+  "scope": "Real CPU smoke tests on a 24-step synthetic seasonal series, horizon=3, num_samples=3, threads=2. Not an accuracy benchmark or paper reproduction.",
+  "unit_tests": 22,
+  "suite_excluding_missing_dengue_data": 39,
+  "models": {
+    "chronos_21m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            19.941349029541016
+          ],
+          [
+            20.52785873413086
+          ],
+          [
+            20.82111358642578
+          ]
+        ]
+      ],
+      "status": "passed",
+      "checkpoint": "amazon/chronos-t5-mini",
+      "commit": "bd6a4fde8403b8469acd0abd52852b29dbe61c7b"
+    },
+    "chronos_48m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            19.941349029541016
+          ],
+          [
+            20.52785873413086
+          ],
+          [
+            20.82111358642578
+          ]
+        ]
+      ],
+      "status": "passed",
+      "checkpoint": "amazon/chronos-t5-small",
+      "commit": "a971ba21945c4f1796b17a91fe69214b5f4ad472"
+    },
+    "chronos_205m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            19.941349029541016
+          ],
+          [
+            20.52785873413086
+          ],
+          [
+            20.82111358642578
+          ]
+        ]
+      ],
+      "status": "passed",
+      "checkpoint": "amazon/chronos-t5-base",
+      "commit": "ad294eaacead15db499b740ea4122266dd2a81a2"
+    },
+    "timesfm_200m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            20.09517478942871
+          ],
+          [
+            20.682361602783203
+          ],
+          [
+            21.12444305419922
+          ]
+        ]
+      ],
+      "status": "passed",
+      "checkpoint": "google/timesfm-1.0-200m-pytorch",
+      "commit": "0581e2c56cb06feb51cfd98fc2b4005b74f7187b"
+    },
+    "moirai_14m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            20.06089973449707
+          ],
+          [
+            16.54798698425293
+          ],
+          [
+            20.024654388427734
+          ]
+        ]
+      ],
+      "status": "passed",
+      "multi_covariate_shape": [
+        1,
+        3,
+        2
+      ],
+      "checkpoint": "Salesforce/moirai-1.0-R-small",
+      "commit": "f5bd5d01f0d67de856107d43abdd637380aae0a3"
+    },
+    "moirai_91m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            19.25988006591797
+          ],
+          [
+            19.55131721496582
+          ],
+          [
+            19.153427124023438
+          ]
+        ]
+      ],
+      "status": "passed",
+      "multi_covariate_shape": [
+        1,
+        3,
+        2
+      ],
+      "checkpoint": "Salesforce/moirai-1.0-R-base",
+      "commit": "4fa939a8800d9da346c0280f3d9aeba0d2d35877"
+    },
+    "moirai_314m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            10.90514850616455
+          ],
+          [
+            12.1549072265625
+          ],
+          [
+            21.680389404296875
+          ]
+        ]
+      ],
+      "status": "passed",
+      "multi_covariate_shape": [
+        1,
+        3,
+        2
+      ],
+      "checkpoint": "Salesforce/moirai-1.0-R-large",
+      "commit": "b6b84e3fbeb9e6927d4271d625441fb51ab6bbd8"
+    },
+    "timemoe_50m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            19.998367309570312
+          ],
+          [
+            20.487106323242188
+          ],
+          [
+            20.824146270751953
+          ]
+        ]
+      ],
+      "status": "passed",
+      "checkpoint": "Maple728/TimeMoE-50M",
+      "commit": "446753ee48ff3726d0606a81d0092d54acee995e"
+    },
+    "timemoe_200m": {
+      "shape": [
+        1,
+        3,
+        1
+      ],
+      "prediction": [
+        [
+          [
+            19.94416046142578
+          ],
+          [
+            20.528217315673828
+          ],
+          [
+            20.905956268310547
+          ]
+        ]
+      ],
+      "status": "passed",
+      "checkpoint": "Maple728/TimeMoE-200M",
+      "commit": "794591bfeb1225fdf742cec0f4c71f20c3f3b87e"
+    }
+  }
+}

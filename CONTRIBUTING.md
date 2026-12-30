@@ -3,7 +3,7 @@
 ## Development setup
 
 ```bash
-git clone https://github.com/xutingfeng/EpiAI.git
+git clone https://github.com/1511878618/EpiAI.git
 cd EpiAI
 pip install -e ".[dev]"
 pre-commit install

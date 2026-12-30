@@ -13,119 +13,97 @@ from typing import Dict, List, Optional, Union
 import pandas as pd
 
 from .base import DataLoader
-from .container import TimeSeriesData
+from .container import TimeSeriesData, _columns
 
 
-# ============================================================================
-# CSV Loader
-# ============================================================================
+class DataFrameLoader(DataLoader):
+    """Read a DataFrame with explicit time, target and feature columns.
 
-class CsvLoader(DataLoader):
-    """Load time-series data from a CSV file.
-
-    Parameters
-    ----------
-    time_col : str
-        Column name holding timestamps.
-    target_cols : list of str
-        Column(s) to forecast.
-    feature_cols : list of str
-        Column(s) to use as input features.
-    entity_col : str or None, optional
-        Column name identifying distinct entities (cities / regions).
-        When *None*, all rows belong to a single entity.
-    sep : str, optional
-        CSV delimiter (default ``","``).
-    parse_dates : bool, optional
-        Whether to parse the time column as datetime (default ``True``).
-    csv_kwargs : dict, optional
-        Extra keyword arguments forwarded to ``pd.read_csv``.
+    Set entity_col for a panel. Specify freq to require a continuous
+    calendar per entity, e.g. freq="MS" for month-start observations.
     """
 
     def __init__(
-        self,
-        time_col: str,
-        target_cols: List[str],
-        feature_cols: List[str],
-        entity_col: Optional[str] = None,
-        sep: str = ",",
-        parse_dates: bool = True,
-        **csv_kwargs,
+        self, time_col: str, target_cols, feature_cols=None,
+        entity_col: Optional[str] = None, *, freq: Optional[str] = None,
     ) -> None:
         self.time_col = time_col
-        self.target_cols = [target_cols] if isinstance(target_cols, str) else list(target_cols)
-        self.feature_cols = [feature_cols] if isinstance(feature_cols, str) else list(feature_cols)
+        self.target_cols = _columns(target_cols)
+        self.feature_cols = _columns(feature_cols)
         self.entity_col = entity_col
+        self.freq = freq
+
+    def load(self, path: pd.DataFrame) -> TimeSeriesData:
+        if not isinstance(path, pd.DataFrame):
+            raise TypeError("DataFrameLoader expects a pandas DataFrame.")
+        return self._pack(path, "dataframe")
+
+    def _pack(self, frame, loader, path=None) -> TimeSeriesData:
+        metadata = {"loader": loader}
+        if path is not None:
+            metadata["path"] = str(path)
+        if self.freq is not None:
+            metadata["freq"] = self.freq
+        return TimeSeriesData(
+            df=frame, time_col=self.time_col, target_cols=self.target_cols,
+            feature_cols=self.feature_cols, entity_col=self.entity_col,
+            metadata=metadata,
+        )
+
+
+class CsvLoader(DataFrameLoader):
+    """Load CSV data. Extra options are passed to pandas.read_csv.
+
+    Region codes such as "001" and "NA" are preserved as text by default.
+    Pass an explicit dtype or converter to override this behavior.
+    """
+
+    def __init__(
+        self, time_col: str, target_cols, feature_cols=None,
+        entity_col: Optional[str] = None, sep: str = ",", parse_dates: bool = True,
+        *, freq: Optional[str] = None, **csv_kwargs,
+    ) -> None:
+        super().__init__(time_col, target_cols, feature_cols, entity_col, freq=freq)
         self.sep = sep
         self.parse_dates = parse_dates
         self.csv_kwargs = csv_kwargs
 
-    def load(self, path: str) -> TimeSeriesData:
-        df = pd.read_csv(path, sep=self.sep, **self.csv_kwargs)
-
-        # Validate columns
-        missing = [c for c in [self.time_col] + self.target_cols + self.feature_cols
-                   if c not in df.columns]
-        if missing:
-            raise ValueError(f"Columns not found in CSV: {missing}")
-
-        return TimeSeriesData(
-            df=df,
-            time_col=self.time_col,
-            target_cols=self.target_cols,
-            feature_cols=self.feature_cols,
-            entity_col=self.entity_col,
-            metadata={"loader": "csv", "path": str(path)},
-        )
+    def load(self, path) -> TimeSeriesData:
+        if isinstance(path, pd.DataFrame):
+            return super().load(path)
+        options = self.csv_kwargs.copy()
+        dtype = options.get("dtype", {})
+        if self.entity_col and isinstance(dtype, dict) and self.entity_col not in dtype:
+            converters = dict(options.get("converters") or {})
+            converters.setdefault(self.entity_col, str)
+            options["converters"] = converters
+        return self._pack(pd.read_csv(path, sep=self.sep, **options), "csv", path)
 
 
-# ============================================================================
-# Feather Loader
-# ============================================================================
+class FeatherLoader(DataFrameLoader):
+    """Load a Feather file or reuse its column mapping on a DataFrame."""
 
-class FeatherLoader(DataLoader):
-    """Load time-series data from a Feather / Arrow IPC file.
+    def load(self, path) -> TimeSeriesData:
+        if isinstance(path, pd.DataFrame):
+            return super().load(path)
+        return self._pack(pd.read_feather(path), "feather", path)
 
-    Parameters
-    ----------
-    time_col : str
-        Column name holding timestamps.
-    target_cols : list of str
-        Column(s) to forecast.
-    feature_cols : list of str
-        Column(s) to use as input features.
-    entity_col : str or None, optional
-        Column name identifying distinct entities.
-    """
+
+class ParquetLoader(DataFrameLoader):
+    """Load a Parquet file or reuse its column mapping on a DataFrame."""
 
     def __init__(
-        self,
-        time_col: str,
-        target_cols: List[str],
-        feature_cols: List[str],
-        entity_col: Optional[str] = None,
+        self, time_col: str, target_cols, feature_cols=None,
+        entity_col: Optional[str] = None, *, freq: Optional[str] = None,
+        **parquet_kwargs,
     ) -> None:
-        self.time_col = time_col
-        self.target_cols = [target_cols] if isinstance(target_cols, str) else list(target_cols)
-        self.feature_cols = [feature_cols] if isinstance(feature_cols, str) else list(feature_cols)
-        self.entity_col = entity_col
+        super().__init__(time_col, target_cols, feature_cols, entity_col, freq=freq)
+        self.parquet_kwargs = parquet_kwargs
 
-    def load(self, path: str) -> TimeSeriesData:
-        df = pd.read_feather(path)
-
-        missing = [c for c in [self.time_col] + self.target_cols + self.feature_cols
-                   if c not in df.columns]
-        if missing:
-            raise ValueError(f"Columns not found in Feather file: {missing}")
-
-        return TimeSeriesData(
-            df=df,
-            time_col=self.time_col,
-            target_cols=self.target_cols,
-            feature_cols=self.feature_cols,
-            entity_col=self.entity_col,
-            metadata={"loader": "feather", "path": str(path)},
-        )
+    def load(self, path) -> TimeSeriesData:
+        if isinstance(path, pd.DataFrame):
+            return super().load(path)
+        return self._pack(pd.read_parquet(path, **self.parquet_kwargs), "parquet", path)
 
 
 # ============================================================================
@@ -275,10 +253,10 @@ def _register(ext: str, loader_cls: type) -> None:
     _EXTENSION_MAP[ext.lower()] = loader_cls
 
 
-def load_data(path: str, **kwargs) -> TimeSeriesData:
+def load_data(path, **kwargs) -> TimeSeriesData:
     """Convenience: auto-detect the loader by file extension.
 
-    For CSV and Feather files you must also pass the column-mapping
+    For DataFrames and CSV, Feather and Parquet files you must also pass the column-mapping
     arguments (``time_col``, ``target_cols``, ``feature_cols``, …).
 
     Parameters
@@ -292,6 +270,15 @@ def load_data(path: str, **kwargs) -> TimeSeriesData:
     -------
     TimeSeriesData
     """
+    return _loader_for(path, **kwargs).load(path)
+
+
+def _loader_for(path, **kwargs) -> DataLoader:
+    if isinstance(path, pd.DataFrame):
+        return DataFrameLoader(**kwargs)
+    if hasattr(path, "read"):
+        # Legacy quick() accepts open CSV files, StringIO and BytesIO.
+        return CsvLoader(**kwargs)
     ext = Path(path).suffix.lower()
 
     if ext not in _EXTENSION_MAP:
@@ -301,18 +288,21 @@ def load_data(path: str, **kwargs) -> TimeSeriesData:
         )
 
     cls = _EXTENSION_MAP[ext]
-    loader = cls(**kwargs)
-    return loader.load(path)
+    return cls(**kwargs)
 
 
 # Register known extensions
 _register(".csv", CsvLoader)
+_register(".parquet", ParquetLoader)
+_register(".pq", ParquetLoader)
 _register(".feather", FeatherLoader)
 _register(".pt", TensorLoader)
 
 
 __all__ = [
     "CsvLoader",
+    "DataFrameLoader",
+    "ParquetLoader",
     "FeatherLoader",
     "TensorLoader",
     "load_data",

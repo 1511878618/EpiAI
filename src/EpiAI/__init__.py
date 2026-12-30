@@ -19,6 +19,7 @@ from EpiAI.dataset import ForecastPipeline, PipelineBundle
 from EpiAI.trainer import EpiAITrainer, TrainResult
 from EpiAI.inference import InferencePipeline, ModelVault, DeploymentRuntime
 from EpiAI.task import ForecastTask
+from EpiAI.results import BacktestResult
 from EpiAI.models.registry import get, list_models
 
 __all__ = [
@@ -30,6 +31,7 @@ __all__ = [
     "ModelVault",
     "DeploymentRuntime",
     "ForecastTask",
+    "BacktestResult",
     "get",
     "list_models",
 ]
