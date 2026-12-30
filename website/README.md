@@ -12,7 +12,7 @@
 
 ## 发布后核对
 
-在 [GitHub Actions](https://github.com/1511878618/EpiAI/actions) 中打开对应提交。`CI` 检查全仓库的 Ruff 规则、源码和测试的 Black 格式、教程构建及三个 Python 版本的单元测试。覆盖率报告保存在该次运行的 Artifacts 区域，可在 14 天内下载各版本的覆盖率文件。`EpiAI tutorial site` 负责构建和发布网站。
+在 [GitHub Actions](https://github.com/1511878618/EpiAI/actions) 中打开对应提交。`CI` 检查全仓库的 Ruff 规则、源码和测试的 Black 格式、教程构建及三个 Python 版本的单元测试。运行摘要展示每个版本的行覆盖率，Artifacts 区域保留报告 14 天。只有仓库配置了 `CODECOV_TOKEN`，CI 才会将报告同步到 Codecov。`EpiAI tutorial site` 负责构建和发布网站。
 
 发布后核对首页底部的提交号，并用 `downloads/SHA256SUMS.txt` 校验下载包。若仅修改了教程文字，仍需确认单课下载和离线版显示的是同一份内容。
 

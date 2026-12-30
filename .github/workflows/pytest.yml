@@ -80,7 +80,7 @@ jobs:
         run: python -m pytest --cov=src --cov-report=term-missing --cov-report=xml
 
       - name: Save the coverage report in GitHub Actions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.python-version }}
           path: coverage.xml
@@ -93,18 +93,42 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+    env:
+      CODECOV_ENABLED: ${{ secrets.CODECOV_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: coverage-*
           path: reports
-      - name: Publish coverage to Codecov
+      - name: Validate and summarize the three reports
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          rows = ["## Test coverage", "", "| Python | Covered lines | Line coverage |",
+                  "| --- | ---: | ---: |"]
+          for version in ("3.10", "3.11", "3.12"):
+              path = Path("reports") / f"coverage-{version}" / "coverage.xml"
+              report = ET.parse(path).getroot()
+              covered = int(report.attrib["lines-covered"])
+              total = int(report.attrib["lines-valid"])
+              if not 0 < covered <= total or not report.findall(".//class"):
+                  raise ValueError(f"Invalid coverage report: {path}")
+              rows.append(f"| {version} | {covered} / {total} | {covered / total:.2%} |")
+          print("\n".join(rows))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print("\n".join(rows), file=summary)
+
+      - name: Publish to Codecov when configured
+        if: env.CODECOV_ENABLED == 'true'
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac  # v5
         with:
-          use_oidc: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: true
           disable_search: true
           files: reports/coverage-3.10/coverage.xml,reports/coverage-3.11/coverage.xml,reports/coverage-3.12/coverage.xml
